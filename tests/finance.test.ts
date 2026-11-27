@@ -7,6 +7,7 @@ import { optimizePortfolio } from "@/lib/finance/optimizer";
 import { runScreener } from "@/lib/finance/screener";
 import { runBacktest } from "@/lib/finance/backtest";
 import { analyzeTaxLossHarvesting, compareWithdrawalStrategies } from "@/lib/finance/tax";
+import { analyzeNewsSentiment, evaluateContrarianSignal } from "@/lib/finance/sentiment";
 import {
   buildRetiraHandoffPayload,
   buildZakatHandoffPayload,
@@ -293,5 +294,42 @@ describe("Family Hub Handoff & Backup Envelope", () => {
     const restored = parseBackupFile(JSON.stringify(envelope), state);
     expect(restored.lastStockTicker).toBe("NVDA");
     expect(restored.portfolio.holdings.length).toBe(state.portfolio.holdings.length);
+  });
+});
+
+describe("News Sentiment & Contrarian Hype Filter", () => {
+  it("scores bullish and bearish financial headlines and flags hype vs valuation", () => {
+    const summary = analyzeNewsSentiment([
+      {
+        title: "Analysts upgrade MSFT to Strong Buy after record earnings beat",
+        publisher: "Reuters",
+        link: "https://example.com/1",
+        publishedAt: "2026-11-27T12:00:00Z",
+      },
+      {
+        title: "Stock plunges after profit warning and antitrust investigation",
+        publisher: "Bloomberg",
+        link: "https://example.com/2",
+        publishedAt: "2026-11-27T12:00:00Z",
+      },
+    ]);
+    expect(summary.bullishCount).toBe(1);
+    expect(summary.bearishCount).toBe(1);
+
+    const caution = evaluateContrarianSignal({
+      marketFearGreed: 80,
+      newsScore: 30,
+      marginOfSafetyPct: -25,
+      rsi14: 74,
+    });
+    expect(caution.tone).toBe("caution");
+
+    const opp = evaluateContrarianSignal({
+      marketFearGreed: 22,
+      newsScore: -20,
+      marginOfSafetyPct: 24,
+      rsi14: 29,
+    });
+    expect(opp.tone).toBe("opportunity");
   });
 });

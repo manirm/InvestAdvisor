@@ -1,3 +1,5 @@
+import type { RawNewsItem } from "@/lib/finance/sentiment";
+
 export interface StockTechnicals {
   sma50: number | null;
   sma200: number | null;
@@ -5,6 +7,21 @@ export interface StockTechnicals {
   high52w: number | null;
   low52w: number | null;
   trendSignal: string;
+}
+
+export interface MarketSentimentFactor {
+  id: string;
+  name: string;
+  score: number;
+  detail: string;
+}
+
+export interface MarketSentimentSnapshot {
+  score: number; // 0-100
+  label: "Extreme Fear" | "Fear" | "Neutral" | "Greed" | "Extreme Greed";
+  factors: MarketSentimentFactor[];
+  dataSource: string;
+  fetchedAt: string;
 }
 
 export interface LiveQuote {
@@ -22,6 +39,7 @@ export interface LiveQuote {
   maxDrawdown: number | null; // negative decimal
   return1y: number | null; // annual decimal
   technicals?: StockTechnicals | null;
+  news?: RawNewsItem[];
   dataSource: string;
   fetchedAt: string;
 }
@@ -52,7 +70,28 @@ export interface LiveHistoryResponse {
 const QUOTE_CACHE = new Map<string, { ts: number; data: LiveQuote }>();
 const HISTORY_CACHE = new Map<string, { ts: number; data: LiveHistoryResponse }>();
 let MACRO_CACHE: { ts: number; data: MacroSnapshot } | null = null;
+let SENTIMENT_CACHE: { ts: number; data: MarketSentimentSnapshot } | null = null;
 const TTL_MS = 10 * 60 * 1000;
+
+export async function fetchMarketSentiment({
+  forceRefresh = false,
+} = {}): Promise<MarketSentimentSnapshot | null> {
+  if (!forceRefresh && SENTIMENT_CACHE && Date.now() - SENTIMENT_CACHE.ts < 5 * 60 * 1000) {
+    return SENTIMENT_CACHE.data;
+  }
+  try {
+    const res = await fetch("/api/market/sentiment");
+    if (!res.ok) return null;
+    const data = (await res.json()) as MarketSentimentSnapshot;
+    if (data && typeof data.score === "number") {
+      SENTIMENT_CACHE = { ts: Date.now(), data };
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export async function fetchMacroSnapshot({ forceRefresh = false } = {}): Promise<MacroSnapshot | null> {
   if (!forceRefresh && MACRO_CACHE && Date.now() - MACRO_CACHE.ts < 5 * 60 * 1000) {

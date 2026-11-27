@@ -72,6 +72,8 @@ export default function App() {
   const [state, setState] = useState<AppState>(() => loadLocalState(createDefaultState()));
   const [activeTab, setActiveTab] = useState<TabId>("portfolio");
   const [activeStockResult, setActiveStockResult] = useState<StockGrowthResult | null>(null);
+  const [marketFearGreed, setMarketFearGreed] = useState<number | null>(null);
+  const [advisorPrompt, setAdvisorPrompt] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
   const [transferModalUrl, setTransferModalUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -297,6 +299,7 @@ export default function App() {
 
       {/* Live Macro Indices & Market Regime Strip */}
       <MacroBar
+        onSentimentLoaded={(s) => setMarketFearGreed(s.score)}
         onApplyRiskFreeRate={(rf) => {
           setState((prev) => ({
             ...prev,
@@ -376,7 +379,12 @@ export default function App() {
           <StockGrowthTab
             initialTicker={state.lastStockTicker}
             riskFreeRate={state.portfolio.riskFreeRate}
+            marketFearGreed={marketFearGreed}
             onResultChange={setActiveStockResult}
+            onAskWebLLMRealityCheck={(prompt) => {
+              setAdvisorPrompt(prompt);
+              setActiveTab("advisor");
+            }}
           />
         )}
         {activeTab === "montecarlo" && <MonteCarloTab analysis={analysis} />}
@@ -391,6 +399,7 @@ export default function App() {
             tlh={tlh}
             activeStock={activeStockResult}
             localPower={state.localPower}
+            prefilledQuestion={advisorPrompt}
             onChangeLocalPower={(next) => setState((prev) => ({ ...prev, localPower: next }))}
           />
         )}

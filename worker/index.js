@@ -211,11 +211,12 @@ export async function fetchYahooQuote(rawTicker, range = "5y", { includeBeta = t
   let sym = String(rawTicker || "").trim().toUpperCase();
   if (!sym) throw new Error("Ticker is required");
 
-  // 1. Search metadata
+  // 1. Search metadata + live news headlines (open without crumb!)
   let searchQuote = null;
+  let news = [];
   try {
     const sRes = await fetch(
-      `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(sym)}&quotesCount=5&newsCount=0`,
+      `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(sym)}&quotesCount=5&newsCount=8`,
       { headers: YAHOO_HEADERS }
     );
     if (sRes.ok) {
@@ -227,6 +228,17 @@ export async function fetchYahooQuote(rawTicker, range = "5y", { includeBeta = t
         quotes[0] ||
         null;
       if (searchQuote?.symbol) sym = String(searchQuote.symbol).toUpperCase();
+      news = (sData.news || [])
+        .filter((n) => n && n.title)
+        .slice(0, 8)
+        .map((n) => ({
+          title: String(n.title),
+          publisher: String(n.publisher || "Market News"),
+          link: String(n.link || ""),
+          publishedAt: n.providerPublishTime
+            ? new Date(n.providerPublishTime * 1000).toISOString()
+            : new Date().toISOString(),
+        }));
     }
   } catch {
     // Non-fatal
@@ -332,6 +344,7 @@ export async function fetchYahooQuote(rawTicker, range = "5y", { includeBeta = t
     maxDrawdown: stats.maxDrawdown !== null ? Number(stats.maxDrawdown.toFixed(4)) : null,
     return1y: stats.return1y !== null ? Number(stats.return1y.toFixed(4)) : null,
     technicals,
+    news,
     dataSource: "Yahoo Finance Live (Cloudflare Edge)",
     fetchedAt: new Date().toISOString(),
   };
@@ -390,6 +403,140 @@ export async function fetchYahooMonthlyHistory(tickers, years = 5) {
   };
 }
 
+async function fetchDailyCloses(symbol, range = "6mo") {
+  try {
+    const res = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${range}`,
+      { headers: YAHOO_HEADERS }
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const closes = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || [];
+    return closes.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+  } catch {
+    return [];
+  }
+}
+
+function clampScore(v) {
+  return Math.round(Math.min(Math.max(v, 0), 100));
+}
+
+export async function fetchMarketSentiment() {
+  const [vix, gspc, hyg, ief, spy, tlt, qqq, xlp] = await Promise.all([
+    fetchDailyCloses("^VIX", "6mo"),
+    fetchDailyCloses("^GSPC", "1y"),
+    fetchDailyCloses("HYG", "3mo"),
+    fetchDailyCloses("IEF", "3mo"),
+    fetchDailyCloses("SPY", "3mo"),
+    fetchDailyCloses("TLT", "3mo"),
+    fetchDailyCloses("QQQ", "3mo"),
+    fetchDailyCloses("XLP", "3mo"),
+  ]);
+
+  const factors = [];
+
+  // 1. Volatility (^VIX vs 50D SMA): lower VIX = Greed, higher VIX = Fear
+  if (vix.length >= 20) {
+    const lastVix = vix[vix.length - 1];
+    const sma50 = vix.slice(-50).reduce((a, b) => a + b, 0) / Math.min(vix.length, 50);
+    const ratio = (lastVix - sma50) / Math.max(sma50, 1);
+    // Combine absolute VIX level + relative spike
+    const absScore = 100 - ((lastVix - 12) / 24) * 100;
+    const relScore = 50 - ratio * 140;
+    const score = clampScore(0.6 * absScore + 0.4 * relScore);
+    factors.push({
+      id: "volatility",
+      name: "Market Volatility (VIX)",
+      score,
+      detail: `VIX ${lastVix.toFixed(1)} vs 50D avg ${sma50.toFixed(1)}`,
+    });
+  }
+
+  // 2. Momentum (^GSPC vs 125D SMA)
+  if (gspc.length >= 50) {
+    const last = gspc[gspc.length - 1];
+    const sma125 = gspc.slice(-125).reduce((a, b) => a + b, 0) / Math.min(gspc.length, 125);
+    const pctAbove = ((last - sma125) / sma125) * 100;
+    const score = clampScore(50 + pctAbove * 4.5);
+    factors.push({
+      id: "momentum",
+      name: "S&P 500 Momentum",
+      score,
+      detail: `${pctAbove >= 0 ? "+" : ""}${pctAbove.toFixed(1)}% vs 125D SMA`,
+    });
+  }
+
+  // Helper for 20-day relative outperformance
+  const relReturn20d = (a, b) => {
+    const lb = Math.min(20, a.length - 1, b.length - 1);
+    if (lb < 5) return null;
+    const ra = a[a.length - 1] / a[a.length - 1 - lb] - 1;
+    const rb = b[b.length - 1] / b[b.length - 1 - lb] - 1;
+    return (ra - rb) * 100;
+  };
+
+  // 3. Junk Bond / Credit Appetite (HYG vs IEF)
+  const creditSpread = relReturn20d(hyg, ief);
+  if (creditSpread !== null) {
+    const score = clampScore(50 + creditSpread * 12);
+    factors.push({
+      id: "credit",
+      name: "Credit Risk Appetite (HYG/IEF)",
+      score,
+      detail: `20D spread ${creditSpread >= 0 ? "+" : ""}${creditSpread.toFixed(1)}%`,
+    });
+  }
+
+  // 4. Safe-Haven Demand (SPY vs TLT)
+  const safeHaven = relReturn20d(spy, tlt);
+  if (safeHaven !== null) {
+    const score = clampScore(50 + safeHaven * 6);
+    factors.push({
+      id: "safehaven",
+      name: "Safe-Haven Rotation (SPY/TLT)",
+      score,
+      detail: `20D stocks vs bonds ${safeHaven >= 0 ? "+" : ""}${safeHaven.toFixed(1)}%`,
+    });
+  }
+
+  // 5. Growth vs Defensive Leadership (QQQ vs XLP)
+  const growthLead = relReturn20d(qqq, xlp);
+  if (growthLead !== null) {
+    const score = clampScore(50 + growthLead * 6);
+    factors.push({
+      id: "leadership",
+      name: "Risk-On Leadership (QQQ/XLP)",
+      score,
+      detail: `20D tech vs staples ${growthLead >= 0 ? "+" : ""}${growthLead.toFixed(1)}%`,
+    });
+  }
+
+  const composite =
+    factors.length > 0
+      ? Math.round(factors.reduce((s, f) => s + f.score, 0) / factors.length)
+      : 50;
+
+  const label =
+    composite <= 25
+      ? "Extreme Fear"
+      : composite <= 44
+      ? "Fear"
+      : composite <= 55
+      ? "Neutral"
+      : composite <= 75
+      ? "Greed"
+      : "Extreme Greed";
+
+  return {
+    score: composite,
+    label,
+    factors,
+    dataSource: "Yahoo Finance Live 5-Factor Gauge (Cloudflare Edge)",
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 export async function handleMarketApiRequest(request) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -406,6 +553,15 @@ export async function handleMarketApiRequest(request) {
       return jsonResponse(data, 200, 300);
     } catch (err) {
       return jsonResponse({ error: err?.message || "Failed to fetch macro indices" }, 502, 0);
+    }
+  }
+
+  if (url.pathname === "/api/market/sentiment") {
+    try {
+      const data = await fetchMarketSentiment();
+      return jsonResponse(data, 200, 300);
+    } catch (err) {
+      return jsonResponse({ error: err?.message || "Failed to compute market sentiment" }, 502, 0);
     }
   }
 

@@ -27,6 +27,7 @@ interface AdvisorTabProps {
   tlh: TaxHarvestResult;
   activeStock: StockGrowthResult | null;
   localPower: LocalPowerSettings;
+  prefilledQuestion?: string;
   onChangeLocalPower: (next: LocalPowerSettings) => void;
 }
 
@@ -35,6 +36,7 @@ export function AdvisorTab({
   tlh,
   activeStock,
   localPower,
+  prefilledQuestion,
   onChangeLocalPower,
 }: AdvisorTabProps) {
   const [webgpuSupported] = useState(() => hasWebGPUSupport());
@@ -48,10 +50,16 @@ export function AdvisorTab({
 
   const [riskTolerance, setRiskTolerance] = useState("Moderate");
   const [horizonYears, setHorizonYears] = useState(15);
-  const [question, setQuestion] = useState(QUICK_PROMPTS[0]);
+  const [question, setQuestion] = useState(prefilledQuestion || QUICK_PROMPTS[0]);
   const [answer, setAnswer] = useState("");
   const [providerUsed, setProviderUsed] = useState("");
   const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    if (prefilledQuestion) {
+      setQuestion(prefilledQuestion);
+    }
+  }, [prefilledQuestion]);
 
   useEffect(() => {
     let mounted = true;

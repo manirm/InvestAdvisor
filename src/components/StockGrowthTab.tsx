@@ -10,8 +10,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowUpRight, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ArrowUpRight, Bot, Newspaper, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { analyzeStockGrowth } from "@/lib/finance/stockGrowth";
+import { analyzeNewsSentiment, evaluateContrarianSignal } from "@/lib/finance/sentiment";
 import { fetchLiveQuote, type LiveQuote } from "@/lib/market/liveMarket";
 import { buildHalalScreenerHandoffPayload, createHandoffUrl } from "@/lib/hub/hubAdapter";
 import { fmtCurrency, fmtPct } from "@/lib/format";
@@ -35,13 +36,17 @@ const QUICK_TICKERS = [
 interface StockGrowthTabProps {
   initialTicker: string;
   riskFreeRate?: number;
+  marketFearGreed?: number | null;
   onResultChange?: (res: StockGrowthResult) => void;
+  onAskWebLLMRealityCheck?: (prompt: string) => void;
 }
 
 export function StockGrowthTab({
   initialTicker,
   riskFreeRate = 0.042,
+  marketFearGreed = null,
   onResultChange,
+  onAskWebLLMRealityCheck,
 }: StockGrowthTabProps) {
   const [ticker, setTicker] = useState(initialTicker || "MSFT");
   const [horizonYears, setHorizonYears] = useState(5);
@@ -140,6 +145,36 @@ export function StockGrowthTab({
     "halal-screener",
     buildHalalScreenerHandoffPayload([result.ticker])
   );
+
+  const newsSentiment = useMemo(
+    () => analyzeNewsSentiment(activeLive?.news ?? []),
+    [activeLive?.news]
+  );
+
+  const contrarian = useMemo(
+    () =>
+      evaluateContrarianSignal({
+        marketFearGreed,
+        newsScore: newsSentiment.score,
+        marginOfSafetyPct: result.marginOfSafetyPct,
+        rsi14: activeLive?.technicals?.rsi14 ?? null,
+      }),
+    [marketFearGreed, newsSentiment.score, result.marginOfSafetyPct, activeLive?.technicals?.rsi14]
+  );
+
+  const handleRealityCheck = () => {
+    const headlineSummary = newsSentiment.items
+      .slice(0, 5)
+      .map((n) => `- [${n.label}] ${n.title} (${n.publisher})`)
+      .join("\n");
+    const prompt =
+      `Reality-check recent analyst/guru news sentiment for ${result.ticker} ($${result.currentPrice}) against its fundamentals: ` +
+      `DCF Intrinsic Value $${result.dcfIntrinsicValue} (Margin of Safety ${result.marginOfSafetyPct}%), ` +
+      `Market-Implied Growth ${result.reverseDcfImpliedGrowthPct}%/yr, RSI14 ${activeLive?.technicals?.rsi14 ?? "N/A"}, ` +
+      `Broad Market Fear & Greed ${marketFearGreed ?? "N/A"}/100. ` +
+      `Are headlines overhyping or underpricing ${result.ticker}?\n\nRecent Headlines:\n${headlineSummary || "(None loaded)"}`;
+    onAskWebLLMRealityCheck?.(prompt);
+  };
 
   return (
     <div className="space-y-6">
@@ -554,6 +589,102 @@ export function StockGrowthTab({
             </ResponsiveContainer>
           </div>
         </div>
+      </div>
+
+      {/* News & Guru Sentiment Pulse + Contrarian Hype Filter */}
+      <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-white">
+              <Newspaper className="h-4 w-4 text-sky-400" />
+              News &amp; Guru Sentiment Pulse ({result.ticker})
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400">{contrarian.explanation}</p>
+          </div>
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                contrarian.tone === "caution"
+                  ? "bg-rose-500/15 text-rose-300"
+                  : contrarian.tone === "opportunity"
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : contrarian.tone === "aligned"
+                  ? "bg-sky-500/15 text-sky-300"
+                  : "bg-slate-800 text-slate-300"
+              }`}
+            >
+              {contrarian.badge}
+            </span>
+            {onAskWebLLMRealityCheck && (
+              <button
+                type="button"
+                onClick={handleRealityCheck}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/20 px-2.5 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600/30"
+              >
+                <Bot className="h-3.5 w-3.5" /> WebLLM Reality-Check →
+              </button>
+            )}
+          </div>
+        </div>
+
+        {newsSentiment.items.length > 0 ? (
+          <>
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-slate-300">
+              <span>
+                Headline Score:{" "}
+                <strong
+                  className={
+                    newsSentiment.label === "Bullish"
+                      ? "text-emerald-400"
+                      : newsSentiment.label === "Bearish"
+                      ? "text-rose-400"
+                      : "text-slate-200"
+                  }
+                >
+                  {newsSentiment.score >= 0 ? `+${newsSentiment.score}` : newsSentiment.score} (
+                  {newsSentiment.label})
+                </strong>
+              </span>
+              <span className="text-emerald-400">{newsSentiment.bullishCount} Bullish</span>
+              <span className="text-slate-400">{newsSentiment.neutralCount} Neutral</span>
+              <span className="text-rose-400">{newsSentiment.bearishCount} Bearish</span>
+            </div>
+            <div className="mt-3 divide-y divide-slate-800/70">
+              {newsSentiment.items.slice(0, 6).map((item, i) => (
+                <div key={`${item.title}-${i}`} className="flex items-center justify-between gap-3 py-2 text-xs">
+                  <a
+                    href={item.link || "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="line-clamp-1 font-medium text-slate-200 hover:text-sky-300"
+                  >
+                    {item.title}
+                  </a>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="hidden text-[11px] text-slate-500 sm:inline">
+                      {item.publisher}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        item.label === "Bullish"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : item.label === "Bearish"
+                          ? "bg-rose-500/15 text-rose-300"
+                          : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="mt-3 text-xs text-slate-500">
+            Live headlines will appear here when connected to Yahoo Finance Edge.
+          </p>
+        )}
       </div>
 
       {/* DCF Sensitivity Matrix */}
