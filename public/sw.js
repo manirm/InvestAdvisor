@@ -1,4 +1,4 @@
-const CACHE_NAME = "invest-advisor-v1";
+const CACHE_NAME = "invest-advisor-v2";
 const PRECACHE_URLS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createSamplePortfolio } from "@/lib/data/marketCatalog";
 import { analyzePortfolio } from "@/lib/finance/portfolio";
 import { analyzeStockGrowth } from "@/lib/finance/stockGrowth";
-import { runMonteCarlo } from "@/lib/finance/monteCarlo";
+import { runMonteCarlo, runCrisisStressTests } from "@/lib/finance/monteCarlo";
+import { optimizePortfolio } from "@/lib/finance/optimizer";
 import { runScreener } from "@/lib/finance/screener";
 import { runBacktest } from "@/lib/finance/backtest";
 import { analyzeTaxLossHarvesting, compareWithdrawalStrategies } from "@/lib/finance/tax";
@@ -83,6 +84,51 @@ describe("Individual Stock Growth Forecast Engine", () => {
 
     expect(Number.isFinite(res.dcfIntrinsicValue)).toBe(true);
     expect(res.dcfIntrinsicValue).toBeGreaterThan(0);
+    expect(Number.isFinite(res.reverseDcfImpliedGrowthPct)).toBe(true);
+    expect(res.capmDiscountRatePct).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe("Portfolio Optimizer & Crisis Stress Tests", () => {
+  it("computes symmetric correlation matrix and 3 valid optimized weight strategies", () => {
+    const sample = createSamplePortfolio();
+    const opt = optimizePortfolio(sample.holdings, 0.042);
+
+    expect(opt.tickers.length).toBe(sample.holdings.length);
+    expect(opt.strategies.length).toBe(3);
+    for (let i = 0; i < opt.tickers.length; i++) {
+      expect(opt.correlationMatrix[i][i]).toBe(1);
+    }
+    for (const s of opt.strategies) {
+      const sumW = Object.values(s.weights).reduce((a, b) => a + b, 0);
+      expect(sumW).toBeCloseTo(100, 0);
+      expect(s.volatilityPct).toBeGreaterThan(0);
+    }
+  });
+
+  it("supports fat-tail Student-t Monte Carlo and historical crisis stress tests", () => {
+    const mc = runMonteCarlo({
+      initialPortfolio: 500000,
+      annualContribution: 15000,
+      yearsToRetirement: 10,
+      retirementYears: 25,
+      annualWithdrawalTodayDollars: 65000,
+      socialSecurityAnnual: 20000,
+      expectedReturnPreRet: 0.075,
+      volatilityPreRet: 0.15,
+      expectedReturnInRet: 0.055,
+      volatilityInRet: 0.1,
+      inflationRate: 0.025,
+      numSimulations: 400,
+      seed: 42,
+      distribution: "student_t",
+    });
+    expect(mc.successRate).toBeGreaterThanOrEqual(0);
+    expect(mc.successRate).toBeLessThanOrEqual(100);
+
+    const crises = runCrisisStressTests({ "US Equity": 60, "Fixed Income": 40 }, 500000);
+    expect(crises.length).toBe(3);
+    expect(crises.every((c) => c.dollarImpact < 0)).toBe(true);
   });
 });
 

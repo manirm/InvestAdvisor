@@ -1,8 +1,11 @@
 /**
  * InvestAdvisor Cloudflare Worker — Live Yahoo Finance Edge API (/api/market/*)
  * Runs 24/7 on Cloudflare's edge network with zero origin server required.
- * Uses Yahoo Finance open v8 chart + v1 search + best-effort v10 quoteSummary endpoints
- * (same architecture as Family App Hub's HalalScreener).
+ * Endpoints:
+ *   GET /api/market/macro                  -> ^GSPC, ^IXIC, ^VIX, ^TNX, GC=F
+ *   GET /api/market/quote?ticker=MSFT      -> Live price, 5Y CAGR, vol, beta vs ^GSPC, 12M div yield, SMA50/200, RSI14, 52W range
+ *   GET /api/market/quotes?tickers=A,B     -> Batch live quotes
+ *   GET /api/market/history?tickers=A,B&years=5 -> Live monthly adjusted close history
  */
 
 const YAHOO_HEADERS = {
@@ -22,6 +25,46 @@ function jsonResponse(data, status = 200, maxAgeSeconds = 900) {
       "Cache-Control": status === 200 ? `public, max-age=${maxAgeSeconds}` : "no-store",
     },
   });
+}
+
+function computeTechnicals(closes) {
+  const valid = closes.filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+  if (valid.length < 15) {
+    return { sma50: null, sma200: null, rsi14: null, high52w: null, low52w: null, trendSignal: "Neutral" };
+  }
+  const avgLast = (n) => {
+    if (valid.length < n) return null;
+    const slice = valid.slice(-n);
+    return Number((slice.reduce((s, v) => s + v, 0) / n).toFixed(2));
+  };
+  const sma50 = avgLast(50);
+  const sma200 = avgLast(200);
+
+  // 14-day Wilder/simple RSI
+  const rsiSlice = valid.slice(-15);
+  let gains = 0;
+  let losses = 0;
+  for (let i = 1; i < rsiSlice.length; i++) {
+    const diff = rsiSlice[i] - rsiSlice[i - 1];
+    if (diff >= 0) gains += diff;
+    else losses += Math.abs(diff);
+  }
+  const avgGain = gains / 14;
+  const avgLoss = losses / 14;
+  const rsi14 =
+    avgLoss === 0 ? 100 : Number((100 - 100 / (1 + avgGain / avgLoss)).toFixed(1));
+
+  const yearSlice = valid.slice(-252);
+  const high52w = Number(Math.max(...yearSlice).toFixed(2));
+  const low52w = Number(Math.min(...yearSlice).toFixed(2));
+
+  let trendSignal = "Neutral";
+  if (sma50 !== null && sma200 !== null) {
+    if (sma50 > sma200 * 1.01) trendSignal = "Bullish (Golden Cross)";
+    else if (sma50 < sma200 * 0.99) trendSignal = "Bearish (Death Cross)";
+  }
+
+  return { sma50, sma200, rsi14, high52w, low52w, trendSignal };
 }
 
 function computeStatsFromCloses(closes, periodsPerYear) {
@@ -52,11 +95,123 @@ function computeStatsFromCloses(closes, periodsPerYear) {
   return { histCagr, volatility, maxDrawdown: maxDd, return1y };
 }
 
-export async function fetchYahooQuote(rawTicker, range = "5y") {
+function computeRealizedBeta(stockTimestamps, stockCloses, spxMap) {
+  if (!spxMap || stockTimestamps.length < 40) return null;
+  const pairs = [];
+  for (let i = 0; i < stockTimestamps.length; i++) {
+    const c = stockCloses[i];
+    if (typeof c !== "number" || !Number.isFinite(c) || c <= 0) continue;
+    const dayKey = Math.floor(stockTimestamps[i] / 86400);
+    const spxC = spxMap.get(dayKey);
+    if (spxC && spxC > 0) pairs.push([c, spxC]);
+  }
+  if (pairs.length < 30) return null;
+
+  const rS = [];
+  const rM = [];
+  for (let i = 1; i < pairs.length; i++) {
+    rS.push(pairs[i][0] / pairs[i - 1][0] - 1);
+    rM.push(pairs[i][1] / pairs[i - 1][1] - 1);
+  }
+  const meanS = rS.reduce((a, b) => a + b, 0) / rS.length;
+  const meanM = rM.reduce((a, b) => a + b, 0) / rM.length;
+  let cov = 0;
+  let varM = 0;
+  for (let i = 0; i < rS.length; i++) {
+    const dm = rM[i] - meanM;
+    cov += (rS[i] - meanS) * dm;
+    varM += dm * dm;
+  }
+  if (varM <= 1e-12) return null;
+  const beta = cov / varM;
+  return Number(Math.min(Math.max(beta, -1.5), 3.5).toFixed(2));
+}
+
+async function fetchSpxDailyMap() {
+  try {
+    const res = await fetch(
+      "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?interval=1d&range=2y",
+      { headers: YAHOO_HEADERS }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const r0 = json?.chart?.result?.[0];
+    const ts = r0?.timestamp || [];
+    const closes = r0?.indicators?.quote?.[0]?.close || [];
+    const map = new Map();
+    for (let i = 0; i < ts.length; i++) {
+      if (typeof closes[i] === "number" && closes[i] > 0) {
+        map.set(Math.floor(ts[i] / 86400), closes[i]);
+      }
+    }
+    return map;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMacroIndices() {
+  const defs = [
+    { symbol: "^GSPC", label: "S&P 500", unit: "pts" },
+    { symbol: "^IXIC", label: "Nasdaq", unit: "pts" },
+    { symbol: "^VIX", label: "VIX", unit: "idx" },
+    { symbol: "^TNX", label: "10Y Treasury", unit: "%" },
+    { symbol: "GC=F", label: "Gold", unit: "$/oz" },
+  ];
+
+  const items = await Promise.all(
+    defs.map(async (d) => {
+      try {
+        const res = await fetch(
+          `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(d.symbol)}?interval=1d&range=5d`,
+          { headers: YAHOO_HEADERS }
+        );
+        if (!res.ok) return null;
+        const json = await res.json();
+        const r0 = json?.chart?.result?.[0];
+        const meta = r0?.meta;
+        const closes = (r0?.indicators?.quote?.[0]?.close || []).filter(
+          (v) => typeof v === "number" && Number.isFinite(v) && v > 0
+        );
+        const price = Number(meta?.regularMarketPrice || closes[closes.length - 1] || 0);
+        const prev =
+          closes.length >= 2
+            ? closes[closes.length - 2]
+            : Number(meta?.chartPreviousClose || price);
+        const changePct = prev > 0 ? ((price - prev) / prev) * 100 : 0;
+        return {
+          symbol: d.symbol,
+          label: d.label,
+          unit: d.unit,
+          price: Number(price.toFixed(2)),
+          changePct: Number(changePct.toFixed(2)),
+        };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const valid = items.filter(Boolean);
+  const vix = valid.find((i) => i.symbol === "^VIX")?.price ?? 18;
+  const tnx = valid.find((i) => i.symbol === "^TNX")?.price ?? 4.2;
+  const regime =
+    vix < 15 ? "Calm" : vix < 22 ? "Normal" : vix < 30 ? "Elevated" : "Stress";
+
+  return {
+    indices: valid,
+    vixRegime: regime,
+    riskFreeRatePct: Number(tnx.toFixed(2)),
+    dataSource: "Yahoo Finance Live (Cloudflare Edge)",
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function fetchYahooQuote(rawTicker, range = "5y", { includeBeta = true } = {}) {
   let sym = String(rawTicker || "").trim().toUpperCase();
   if (!sym) throw new Error("Ticker is required");
 
-  // 1. Fetch search metadata (name, sector, quoteType)
+  // 1. Search metadata
   let searchQuote = null;
   try {
     const sRes = await fetch(
@@ -77,15 +232,19 @@ export async function fetchYahooQuote(rawTicker, range = "5y") {
     // Non-fatal
   }
 
-  // 2. Fetch v8 chart (always open without crumb) for live price & 5Y daily history
+  // 2. Fetch v8 chart WITH events=div (open without crumb!) + optional ^GSPC map for realized beta
   const validRange = ["1y", "2y", "5y", "10y"].includes(range) ? range : "5y";
   const interval = validRange === "10y" ? "1wk" : "1d";
   const periodsPerYear = interval === "1wk" ? 52 : 252;
 
-  const chartRes = await fetch(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${validRange}`,
-    { headers: YAHOO_HEADERS }
-  );
+  const [chartRes, spxMap] = await Promise.all([
+    fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${validRange}&events=div`,
+      { headers: YAHOO_HEADERS }
+    ),
+    includeBeta && sym !== "^GSPC" ? fetchSpxDailyMap() : Promise.resolve(null),
+  ]);
+
   if (!chartRes.ok) {
     throw new Error(`Yahoo Finance could not find ticker '${sym}'`);
   }
@@ -96,11 +255,11 @@ export async function fetchYahooQuote(rawTicker, range = "5y") {
     throw new Error(`No chart data returned for '${sym}'`);
   }
 
-  const closes =
-    result0?.indicators?.adjclose?.[0]?.adjclose ||
-    result0?.indicators?.quote?.[0]?.close ||
-    [];
-  const stats = computeStatsFromCloses(closes, periodsPerYear);
+  const timestamps = result0?.timestamp || [];
+  const rawCloses = result0?.indicators?.quote?.[0]?.close || [];
+  const adjCloses = result0?.indicators?.adjclose?.[0]?.adjclose || rawCloses;
+  const stats = computeStatsFromCloses(adjCloses, periodsPerYear);
+  const technicals = interval === "1d" ? computeTechnicals(rawCloses) : computeTechnicals([]);
 
   const price = Number(meta.regularMarketPrice || meta.previousClose || 0);
   const name =
@@ -110,10 +269,27 @@ export async function fetchYahooQuote(rawTicker, range = "5y") {
     searchQuote?.sector ||
     (searchQuote?.quoteType === "ETF" ? "Exchange Traded Fund" : "Public Equity");
 
-  // 3. Best-effort v10 quoteSummary for P/E, dividend yield, beta, expense ratio
-  let peRatio = null;
+  // Compute live trailing 12-month dividend yield directly from v8 chart dividend events (crumb-free!)
   let dividendYield = null;
-  let beta = null;
+  const divEvents = result0?.events?.dividends;
+  if (divEvents && price > 0) {
+    const oneYearAgoSec = Math.floor(Date.now() / 1000) - 365 * 86400;
+    let sum12m = 0;
+    for (const ev of Object.values(divEvents)) {
+      if (ev && typeof ev.amount === "number" && ev.date >= oneYearAgoSec) {
+        sum12m += ev.amount;
+      }
+    }
+    if (sum12m > 0) {
+      dividendYield = Number((sum12m / price).toFixed(4));
+    }
+  }
+
+  // Compute live realized beta directly against ^GSPC
+  let beta = sym === "^GSPC" ? 1.0 : computeRealizedBeta(timestamps, rawCloses, spxMap);
+
+  // 3. Best-effort v10 quoteSummary for P/E & expense ratio
+  let peRatio = null;
   let expenseRatio = null;
   try {
     const qsRes = await fetch(
@@ -128,17 +304,17 @@ export async function fetchYahooQuote(rawTicker, range = "5y") {
       const fp = r0.fundProfile || {};
       if (typeof sd.trailingPE?.raw === "number") peRatio = sd.trailingPE.raw;
       else if (typeof sd.forwardPE?.raw === "number") peRatio = sd.forwardPE.raw;
-      if (typeof sd.dividendYield?.raw === "number") dividendYield = sd.dividendYield.raw;
-      else if (typeof sd.trailingAnnualDividendYield?.raw === "number")
-        dividendYield = sd.trailingAnnualDividendYield.raw;
-      if (typeof sd.beta?.raw === "number") beta = sd.beta.raw;
-      else if (typeof ks.beta?.raw === "number") beta = ks.beta.raw;
+      if (dividendYield === null && typeof sd.dividendYield?.raw === "number") {
+        dividendYield = sd.dividendYield.raw;
+      }
+      if (beta === null && typeof sd.beta?.raw === "number") beta = sd.beta.raw;
+      else if (beta === null && typeof ks.beta?.raw === "number") beta = ks.beta.raw;
       if (typeof fp.feesExpensesInvestment?.annualReportExpenseRatio?.raw === "number") {
         expenseRatio = fp.feesExpensesInvestment.annualReportExpenseRatio.raw;
       }
     }
   } catch {
-    // Graceful fallback to chart + catalog defaults
+    // Graceful fallback
   }
 
   return {
@@ -155,6 +331,7 @@ export async function fetchYahooQuote(rawTicker, range = "5y") {
     volatility: stats.volatility !== null ? Number(stats.volatility.toFixed(4)) : null,
     maxDrawdown: stats.maxDrawdown !== null ? Number(stats.maxDrawdown.toFixed(4)) : null,
     return1y: stats.return1y !== null ? Number(stats.return1y.toFixed(4)) : null,
+    technicals,
     dataSource: "Yahoo Finance Live (Cloudflare Edge)",
     fetchedAt: new Date().toISOString(),
   };
@@ -164,7 +341,8 @@ export async function fetchYahooMonthlyHistory(tickers, years = 5) {
   const unique = Array.from(
     new Set(tickers.map((t) => String(t).trim().toUpperCase()).filter(Boolean))
   ).slice(0, 15);
-  const range = years <= 1 ? "1y" : years <= 2 ? "2y" : years <= 5 ? "5y" : years <= 10 ? "10y" : "max";
+  const range =
+    years <= 1 ? "1y" : years <= 2 ? "2y" : years <= 5 ? "5y" : years <= 10 ? "10y" : "max";
 
   const entries = await Promise.all(
     unique.map(async (sym) => {
@@ -222,11 +400,20 @@ export async function handleMarketApiRequest(request) {
     return jsonResponse({ status: "ok", source: "yahoo-finance-edge" }, 200, 60);
   }
 
+  if (url.pathname === "/api/market/macro") {
+    try {
+      const data = await fetchMacroIndices();
+      return jsonResponse(data, 200, 300);
+    } catch (err) {
+      return jsonResponse({ error: err?.message || "Failed to fetch macro indices" }, 502, 0);
+    }
+  }
+
   if (url.pathname === "/api/market/quote") {
     const ticker = url.searchParams.get("ticker") || "";
     const range = url.searchParams.get("range") || "5y";
     try {
-      const data = await fetchYahooQuote(ticker, range);
+      const data = await fetchYahooQuote(ticker, range, { includeBeta: true });
       return jsonResponse(data, 200, 900);
     } catch (err) {
       return jsonResponse({ error: err?.message || "Failed to fetch quote" }, 404, 0);
@@ -241,7 +428,9 @@ export async function handleMarketApiRequest(request) {
     if (list.length === 0) {
       return jsonResponse({ quotes: {}, dataSource: "Yahoo Finance Live (Cloudflare Edge)" });
     }
-    const settled = await Promise.allSettled(list.map((t) => fetchYahooQuote(t, "5y")));
+    const settled = await Promise.allSettled(
+      list.map((t) => fetchYahooQuote(t, "5y", { includeBeta: false }))
+    );
     const quotes = {};
     for (const r of settled) {
       if (r.status === "fulfilled" && r.value?.ticker) {

@@ -33,6 +33,7 @@ import {
 import { DISCLAIMER_TEXT } from "@/lib/ai/advisorEngine";
 import type { AppState, StockGrowthResult } from "@/types/finance";
 import { HubHandoffStrip } from "@/components/HubHandoffStrip";
+import { MacroBar } from "@/components/MacroBar";
 import { PortfolioTab } from "@/components/PortfolioTab";
 import { StockGrowthTab } from "@/components/StockGrowthTab";
 import { MonteCarloTab } from "@/components/MonteCarloTab";
@@ -294,6 +295,17 @@ export default function App() {
         </div>
       </header>
 
+      {/* Live Macro Indices & Market Regime Strip */}
+      <MacroBar
+        onApplyRiskFreeRate={(rf) => {
+          setState((prev) => ({
+            ...prev,
+            portfolio: { ...prev.portfolio, riskFreeRate: rf },
+          }));
+          showToast(`Risk-free rate synced to ${(rf * 100).toFixed(2)}% (10Y Treasury) ✓`);
+        }}
+      />
+
       {/* Main Content */}
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
         {/* 3-Second Primary Headline Card */}
@@ -363,6 +375,7 @@ export default function App() {
         {activeTab === "stockgrowth" && (
           <StockGrowthTab
             initialTicker={state.lastStockTicker}
+            riskFreeRate={state.portfolio.riskFreeRate}
             onResultChange={setActiveStockResult}
           />
         )}

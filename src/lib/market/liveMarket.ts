@@ -1,3 +1,12 @@
+export interface StockTechnicals {
+  sma50: number | null;
+  sma200: number | null;
+  rsi14: number | null;
+  high52w: number | null;
+  low52w: number | null;
+  trendSignal: string;
+}
+
 export interface LiveQuote {
   ticker: string;
   name: string;
@@ -12,6 +21,23 @@ export interface LiveQuote {
   volatility: number | null; // annual decimal
   maxDrawdown: number | null; // negative decimal
   return1y: number | null; // annual decimal
+  technicals?: StockTechnicals | null;
+  dataSource: string;
+  fetchedAt: string;
+}
+
+export interface MacroIndexItem {
+  symbol: string;
+  label: string;
+  unit: string;
+  price: number;
+  changePct: number;
+}
+
+export interface MacroSnapshot {
+  indices: MacroIndexItem[];
+  vixRegime: "Calm" | "Normal" | "Elevated" | "Stress";
+  riskFreeRatePct: number;
   dataSource: string;
   fetchedAt: string;
 }
@@ -25,7 +51,26 @@ export interface LiveHistoryResponse {
 
 const QUOTE_CACHE = new Map<string, { ts: number; data: LiveQuote }>();
 const HISTORY_CACHE = new Map<string, { ts: number; data: LiveHistoryResponse }>();
-const TTL_MS = 10 * 60 * 1000; // 10 minutes client cache
+let MACRO_CACHE: { ts: number; data: MacroSnapshot } | null = null;
+const TTL_MS = 10 * 60 * 1000;
+
+export async function fetchMacroSnapshot({ forceRefresh = false } = {}): Promise<MacroSnapshot | null> {
+  if (!forceRefresh && MACRO_CACHE && Date.now() - MACRO_CACHE.ts < 5 * 60 * 1000) {
+    return MACRO_CACHE.data;
+  }
+  try {
+    const res = await fetch("/api/market/macro");
+    if (!res.ok) return null;
+    const data = (await res.json()) as MacroSnapshot;
+    if (data?.indices?.length) {
+      MACRO_CACHE = { ts: Date.now(), data };
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export async function fetchLiveQuote(
   ticker: string,

@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
-import { fetchLiveQuotesBatch } from "@/lib/market/liveMarket";
+import { useEffect, useMemo, useState } from "react";
+import { Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { fetchLiveHistory, fetchLiveQuotesBatch } from "@/lib/market/liveMarket";
+import { optimizePortfolio } from "@/lib/finance/optimizer";
 import {
   Bar,
   BarChart,
@@ -59,6 +60,40 @@ export function PortfolioTab({
 }: PortfolioTabProps) {
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  const [liveHist, setLiveHist] = useState<Record<string, Record<string, number>> | null>(null);
+
+  const tickersKey = useMemo(
+    () =>
+      Array.from(new Set(portfolio.holdings.map((h) => h.ticker.trim().toUpperCase()).filter(Boolean)))
+        .sort()
+        .join(","),
+    [portfolio.holdings]
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    fetchLiveHistory(tickersKey.split(","), 5).then((res) => {
+      if (mounted) setLiveHist(res?.seriesByTicker ?? null);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [tickersKey]);
+
+  const optimization = useMemo(
+    () => optimizePortfolio(portfolio.holdings, portfolio.riskFreeRate, liveHist),
+    [portfolio.holdings, portfolio.riskFreeRate, liveHist]
+  );
+
+  const applyOptimizedWeights = (weights: Record<string, number>) => {
+    onChange({
+      ...portfolio,
+      holdings: portfolio.holdings.map((h) => {
+        const w = weights[h.ticker.trim().toUpperCase()];
+        return w !== undefined ? { ...h, targetWeight: Math.round(w * 10) / 10 } : h;
+      }),
+    });
+  };
 
   const handleRefreshLivePrices = async () => {
     setRefreshingPrices(true);
@@ -504,6 +539,100 @@ export function PortfolioTab({
           </table>
         </div>
       </div>
+
+      {/* Correlation Heatmap & 1-Click Portfolio Optimizer */}
+      {optimization.tickers.length >= 2 && (
+        <div className="print-card space-y-5 rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                Portfolio Optimizer &amp; Empirical Correlation Matrix
+              </h3>
+              <p className="text-xs text-slate-400">
+                Optimize target weights using {optimization.dataSource} (Rf = {(portfolio.riskFreeRate * 100).toFixed(2)}%).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {optimization.strategies.map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+              >
+                <div>
+                  <h4 className="text-xs font-bold text-white">{s.label}</h4>
+                  <p className="mt-1 text-[11px] text-slate-400">{s.description}</p>
+                  <div className="mt-3 flex gap-3 text-xs">
+                    <span className="text-emerald-400 font-semibold">{s.expectedReturnPct}% ret</span>
+                    <span className="text-slate-300">{s.volatilityPct}% vol</span>
+                    <span className="text-sky-400 font-semibold">Sharpe {s.sharpeRatio}</span>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                    {Object.entries(s.weights).map(([tk, w]) => (
+                      <span
+                        key={tk}
+                        className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-slate-300"
+                      >
+                        {tk} {w.toFixed(0)}%
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => applyOptimizedWeights(s.weights)}
+                  className="no-print mt-3 w-full rounded-lg border border-emerald-500/30 bg-emerald-500/10 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  Apply as Target Weights
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Correlation Matrix Heatmap */}
+          <div className="overflow-x-auto">
+            <p className="mb-2 text-xs font-medium text-slate-300">
+              Pairwise Return Correlation Heatmap (−1.0 diversifier → +1.0 overlap)
+            </p>
+            <table className="w-full border-collapse text-center text-[11px] font-mono">
+              <thead>
+                <tr>
+                  <th className="p-1.5 text-left text-slate-400">Ticker</th>
+                  {optimization.tickers.map((t) => (
+                    <th key={t} className="p-1.5 text-slate-300">
+                      {t}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {optimization.tickers.map((rowT, i) => (
+                  <tr key={rowT}>
+                    <td className="p-1.5 text-left font-bold text-slate-200">{rowT}</td>
+                    {optimization.correlationMatrix[i].map((val, j) => {
+                      const bg =
+                        i === j
+                          ? "bg-slate-800 text-slate-400"
+                          : val >= 0.75
+                          ? "bg-rose-500/25 text-rose-200"
+                          : val >= 0.4
+                          ? "bg-amber-500/20 text-amber-200"
+                          : "bg-emerald-500/20 text-emerald-200";
+                      return (
+                        <td key={`${rowT}-${optimization.tickers[j]}`} className="p-1">
+                          <span className={`block rounded py-1 ${bg}`}>{val.toFixed(2)}</span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

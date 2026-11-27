@@ -125,6 +125,7 @@ export interface StockGrowthInput {
   customName?: string | null;
   customSector?: string | null;
   dataSourceLabel?: string | null;
+  riskFreeRate?: number; // decimal, e.g., 0.042 from live ^TNX
 }
 
 export interface StockScenarioOutcome {
@@ -166,6 +167,8 @@ export interface StockGrowthResult {
   annualizedVolatilityPct: number;
   dcfIntrinsicValue: number;
   marginOfSafetyPct: number;
+  reverseDcfImpliedGrowthPct: number;
+  capmDiscountRatePct: number;
   probPositiveReturnPct: number;
   probDoublePct: number;
   scenarios: StockScenarioOutcome[];
@@ -189,6 +192,34 @@ export interface MonteCarloInput {
   inflationRate: number; // annual decimal
   numSimulations: number;
   seed?: number;
+  distribution?: "normal" | "student_t";
+}
+
+export interface CrisisScenarioOutcome {
+  id: string;
+  name: string;
+  period: string;
+  description: string;
+  portfolioDrawdownPct: number;
+  dollarImpact: number;
+  estimatedRecoveryMonths: number;
+}
+
+export interface OptimizedStrategy {
+  id: "max_sharpe" | "min_vol" | "risk_parity";
+  label: string;
+  description: string;
+  expectedReturnPct: number;
+  volatilityPct: number;
+  sharpeRatio: number;
+  weights: Record<string, number>; // ticker -> percentage (0-100)
+}
+
+export interface PortfolioOptimizationResult {
+  tickers: string[];
+  correlationMatrix: number[][]; // N x N in [-1, 1]
+  strategies: OptimizedStrategy[];
+  dataSource: string;
 }
 
 export interface MonteCarloYearPoint {

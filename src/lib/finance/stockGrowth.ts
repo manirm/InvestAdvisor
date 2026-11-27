@@ -28,6 +28,27 @@ function computeDcfValue(
 }
 
 /**
+ * Reverse DCF solver (bisection): finds the annual EPS growth rate implied by currentPrice.
+ */
+function solveReverseDcfGrowth(
+  targetPrice: number,
+  eps0: number,
+  horizonYears: number,
+  discountRate: number,
+  terminalGrowthRate: number
+): number {
+  let lo = -0.25;
+  let hi = 0.85;
+  for (let iter = 0; iter < 40; iter++) {
+    const mid = (lo + hi) / 2;
+    const val = computeDcfValue(eps0, mid, horizonYears, discountRate, terminalGrowthRate);
+    if (val < targetPrice) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/**
  * Individual Stock Future Growth & Valuation Engine.
  * Combines Bear/Base/Bull EPS & P/E multiple projections, 2-stage DCF intrinsic value,
  * sensitivity matrix, and seeded Geometric Brownian Motion (GBM) Monte Carlo price cones.
@@ -95,7 +116,7 @@ export function analyzeStockGrowth(input: StockGrowthInput): StockGrowthResult {
     return Math.max(epsT * blendedPe * divFactor, 0.01);
   };
 
-  // 2-stage DCF intrinsic value
+  // 2-stage DCF intrinsic value & Reverse DCF (Market-Implied Growth)
   const dcfValue = computeDcfValue(
     eps0,
     baseG,
@@ -104,6 +125,15 @@ export function analyzeStockGrowth(input: StockGrowthInput): StockGrowthResult {
     input.terminalGrowthRate
   );
   const marginOfSafety = dcfValue > 0 ? ((dcfValue - price) / dcfValue) * 100 : 0;
+  const reverseDcfImpliedGrowth = solveReverseDcfGrowth(
+    price,
+    eps0,
+    horizon,
+    input.discountRate,
+    input.terminalGrowthRate
+  );
+  const rf = input.riskFreeRate ?? 0.042;
+  const capmDiscountRate = Math.min(Math.max(rf + beta * 0.05, 0.05), 0.22);
 
   // 2D DCF sensitivity matrix (3 growth rates x 3 discount rates)
   const growthOffsets = [-0.03, 0, 0.03];
@@ -198,6 +228,8 @@ export function analyzeStockGrowth(input: StockGrowthInput): StockGrowthResult {
     annualizedVolatilityPct: round2(annVol * 100),
     dcfIntrinsicValue: round2(dcfValue),
     marginOfSafetyPct: round2(marginOfSafety),
+    reverseDcfImpliedGrowthPct: round2(reverseDcfImpliedGrowth * 100),
+    capmDiscountRatePct: round2(capmDiscountRate * 100),
     probPositiveReturnPct: round2(probPositive),
     probDoublePct: round2(probDouble),
     scenarios,

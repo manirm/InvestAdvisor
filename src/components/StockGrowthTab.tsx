@@ -34,10 +34,15 @@ const QUICK_TICKERS = [
 
 interface StockGrowthTabProps {
   initialTicker: string;
+  riskFreeRate?: number;
   onResultChange?: (res: StockGrowthResult) => void;
 }
 
-export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTabProps) {
+export function StockGrowthTab({
+  initialTicker,
+  riskFreeRate = 0.042,
+  onResultChange,
+}: StockGrowthTabProps) {
   const [ticker, setTicker] = useState(initialTicker || "MSFT");
   const [horizonYears, setHorizonYears] = useState(5);
   const [initialInvestment, setInitialInvestment] = useState(10000);
@@ -103,6 +108,7 @@ export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTab
         customName: activeLive?.name ?? null,
         customSector: activeLive?.sector ?? null,
         dataSourceLabel: activeLive?.dataSource ?? null,
+        riskFreeRate,
       }),
     [
       ticker,
@@ -115,6 +121,7 @@ export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTab
       terminalGrowth,
       reinvestDividends,
       activeLive,
+      riskFreeRate,
     ]
   );
 
@@ -327,8 +334,8 @@ export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTab
         </div>
 
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-          <p className="text-xs uppercase text-slate-400" title="2-stage discounted earnings intrinsic estimate">
-            DCF Intrinsic Value (?)
+          <p className="text-xs uppercase text-slate-400" title="2-stage DCF intrinsic value & Reverse DCF market-implied growth">
+            DCF Value &amp; Reverse DCF (?)
           </p>
           <p className="mt-1 text-2xl font-bold text-sky-400">
             ${result.dcfIntrinsicValue.toFixed(2)}
@@ -340,6 +347,20 @@ export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTab
           >
             Margin of Safety: {fmtPct(result.marginOfSafetyPct, 1)}
           </p>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
+            <span>
+              Mkt Implied Gr:{" "}
+              <strong className="text-white">{result.reverseDcfImpliedGrowthPct.toFixed(1)}%/yr</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDiscountRate(result.capmDiscountRatePct)}
+              title="Apply CAPM-derived discount rate (Rf + Beta * 5% ERP)"
+              className="no-print text-sky-400 hover:underline"
+            >
+              CAPM {result.capmDiscountRatePct.toFixed(1)}%
+            </button>
+          </div>
         </div>
 
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-4">
@@ -367,6 +388,67 @@ export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTab
           </p>
         </div>
       </div>
+
+      {/* Live Technical Trend Strip (50D/200D SMA, 14D RSI, 52W Range) */}
+      {activeLive?.technicals && (
+        <div className="print-card grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-xs sm:grid-cols-5">
+          <div>
+            <p className="text-[11px] uppercase text-slate-400">Trend Regime</p>
+            <p
+              className={`mt-0.5 font-semibold ${
+                activeLive.technicals.trendSignal.includes("Bullish")
+                  ? "text-emerald-400"
+                  : activeLive.technicals.trendSignal.includes("Bearish")
+                  ? "text-rose-400"
+                  : "text-slate-200"
+              }`}
+            >
+              {activeLive.technicals.trendSignal}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase text-slate-400">50-Day SMA</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">
+              {activeLive.technicals.sma50 ? `$${activeLive.technicals.sma50.toFixed(2)}` : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase text-slate-400">200-Day SMA</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">
+              {activeLive.technicals.sma200 ? `$${activeLive.technicals.sma200.toFixed(2)}` : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase text-slate-400">14-Day RSI</p>
+            <p
+              className={`mt-0.5 font-mono font-semibold ${
+                (activeLive.technicals.rsi14 ?? 50) >= 70
+                  ? "text-rose-400"
+                  : (activeLive.technicals.rsi14 ?? 50) <= 30
+                  ? "text-emerald-400"
+                  : "text-sky-300"
+              }`}
+            >
+              {activeLive.technicals.rsi14 !== null ? activeLive.technicals.rsi14.toFixed(1) : "—"}{" "}
+              <span className="font-sans text-[10px] font-normal text-slate-400">
+                {(activeLive.technicals.rsi14 ?? 50) >= 70
+                  ? "(Overbought)"
+                  : (activeLive.technicals.rsi14 ?? 50) <= 30
+                  ? "(Oversold)"
+                  : "(Neutral)"}
+              </span>
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase text-slate-400">52-Week Range</p>
+            <p className="mt-0.5 font-mono font-semibold text-slate-200">
+              {activeLive.technicals.low52w && activeLive.technicals.high52w
+                ? `$${activeLive.technicals.low52w.toFixed(0)} – $${activeLive.technicals.high52w.toFixed(0)}`
+                : "—"}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Bear / Base / Bull Scenario Table */}
       <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">

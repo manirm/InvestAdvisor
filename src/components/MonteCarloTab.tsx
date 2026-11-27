@@ -8,10 +8,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowUpRight, SlidersHorizontal } from "lucide-react";
-import { runMonteCarlo } from "@/lib/finance/monteCarlo";
+import { ArrowUpRight, ShieldAlert, SlidersHorizontal } from "lucide-react";
+import { runCrisisStressTests, runMonteCarlo } from "@/lib/finance/monteCarlo";
 import { buildRetiraHandoffPayload, createHandoffUrl } from "@/lib/hub/hubAdapter";
-import { fmtCurrency } from "@/lib/format";
+import { fmtCurrency, fmtPct } from "@/lib/format";
 import type { PortfolioAnalysis } from "@/types/finance";
 
 interface MonteCarloTabProps {
@@ -32,6 +32,7 @@ export function MonteCarloTab({ analysis }: MonteCarloTabProps) {
   const [retIn, setRetIn] = useState(5.5);
   const [volIn, setVolIn] = useState(10.0);
   const [inflation, setInflation] = useState(2.5);
+  const [distribution, setDistribution] = useState<"normal" | "student_t">("student_t");
 
   const result = useMemo(
     () =>
@@ -49,6 +50,7 @@ export function MonteCarloTab({ analysis }: MonteCarloTabProps) {
         inflationRate: inflation / 100,
         numSimulations: 1500,
         seed: 42,
+        distribution,
       }),
     [
       initialPortfolio,
@@ -62,7 +64,13 @@ export function MonteCarloTab({ analysis }: MonteCarloTabProps) {
       retIn,
       volIn,
       inflation,
+      distribution,
     ]
+  );
+
+  const crisisTests = useMemo(
+    () => runCrisisStressTests(analysis.allocationByClass, initialPortfolio),
+    [analysis.allocationByClass, initialPortfolio]
   );
 
   const retiraHref = createHandoffUrl("retira", {
@@ -165,9 +173,20 @@ export function MonteCarloTab({ analysis }: MonteCarloTabProps) {
         <details className="no-print mt-4 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
           <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-300">
             <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-            Advanced Return, Volatility &amp; Inflation Assumptions
+            Advanced Return, Volatility, Fat-Tail Shocks &amp; Inflation Assumptions
           </summary>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-6">
+            <label className="text-xs text-slate-400">
+              Shock Distribution
+              <select
+                value={distribution}
+                onChange={(e) => setDistribution(e.target.value as "normal" | "student_t")}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
+              >
+                <option value="student_t">Fat-Tail (Student-t)</option>
+                <option value="normal">Standard Normal</option>
+              </select>
+            </label>
             <label className="text-xs text-slate-400">
               Pre-Ret Return %
               <input
@@ -291,6 +310,44 @@ export function MonteCarloTab({ analysis }: MonteCarloTabProps) {
               <Area type="monotone" dataKey="p10" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.08} name="P10" />
             </AreaChart>
           </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* Historical Crisis Stress Test Replay */}
+      <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 text-amber-400" />
+          <h3 className="text-sm font-semibold text-white">
+            Historical Crisis Stress Test Replay (Your Current Asset Mix)
+          </h3>
+        </div>
+        <p className="mt-1 text-xs text-slate-400">
+          Estimated peak-to-trough drawdown if your current allocation experienced historical crash regimes.
+        </p>
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {crisisTests.map((c) => (
+            <div
+              key={c.id}
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-white">{c.name}</h4>
+                <span className="text-[10px] text-slate-500">{c.period}</span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">{c.description}</p>
+              <div className="mt-3 flex items-baseline justify-between">
+                <span className="text-lg font-bold text-rose-400">
+                  {fmtPct(c.portfolioDrawdownPct, 1)}
+                </span>
+                <span className="text-xs font-semibold text-rose-300">
+                  {fmtCurrency(c.dollarImpact)}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Typical historical recovery: ~{c.estimatedRecoveryMonths} months
+              </p>
+            </div>
+          ))}
         </div>
       </div>
     </div>
