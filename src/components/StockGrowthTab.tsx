@@ -10,10 +10,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowUpRight, Bot, Newspaper, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ArrowUpRight, Bot, GitCompare, Newspaper, Plus, RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import { analyzeStockGrowth } from "@/lib/finance/stockGrowth";
 import { analyzeNewsSentiment, evaluateContrarianSignal } from "@/lib/finance/sentiment";
-import { fetchLiveQuote, type LiveQuote } from "@/lib/market/liveMarket";
+import { fetchLiveQuote, fetchLiveQuotesBatch, type LiveQuote } from "@/lib/market/liveMarket";
 import { buildHalalScreenerHandoffPayload, createHandoffUrl } from "@/lib/hub/hubAdapter";
 import { fmtCurrency, fmtPct } from "@/lib/format";
 import type { StockGrowthResult } from "@/types/finance";
@@ -59,6 +59,52 @@ export function StockGrowthTab({
   const [terminalGrowth, setTerminalGrowth] = useState(3.0);
   const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
   const [fetchingLive, setFetchingLive] = useState(false);
+  const [compareTickers, setCompareTickers] = useState<string[]>(["MSFT", "NVDA", "SPUS", "VOO"]);
+  const [compareQuotes, setCompareQuotes] = useState<Record<string, LiveQuote>>({});
+
+  useEffect(() => {
+    let mounted = true;
+    fetchLiveQuotesBatch(compareTickers).then((qMap) => {
+      if (mounted) setCompareQuotes(qMap);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [compareTickers]);
+
+  const compareRows = useMemo(
+    () =>
+      compareTickers.map((tk) => {
+        const q = compareQuotes[tk];
+        const res = analyzeStockGrowth({
+          ticker: tk,
+          horizonYears,
+          initialInvestment,
+          discountRate: discountRate / 100,
+          terminalGrowthRate: terminalGrowth / 100,
+          reinvestDividends,
+          numSimulations: 600,
+          seed: 42,
+          customPrice: q?.price ?? null,
+          customPe: q?.peRatio ?? null,
+          customVolatility: q?.volatility ?? null,
+          customHistCagr: q?.histCagr ?? null,
+          customDividendYield: q?.dividendYield ?? null,
+          customBeta: q?.beta ?? null,
+          customName: q?.name ?? null,
+          customSector: q?.sector ?? null,
+          riskFreeRate,
+        });
+        return { res, isLive: Boolean(q) };
+      }),
+    [compareTickers, compareQuotes, horizonYears, initialInvestment, discountRate, terminalGrowth, reinvestDividends, riskFreeRate]
+  );
+
+  const addCurrentToCompare = () => {
+    const clean = ticker.trim().toUpperCase();
+    if (!clean || compareTickers.includes(clean)) return;
+    setCompareTickers((prev) => [...prev.slice(-3), clean]);
+  };
 
   const loadLiveQuote = async (sym: string, forceRefresh = false) => {
     const clean = sym.trim().toUpperCase();
@@ -685,6 +731,100 @@ export function StockGrowthTab({
             Live headlines will appear here when connected to Yahoo Finance Edge.
           </p>
         )}
+      </div>
+
+      {/* Side-by-Side Stock Comparison Table */}
+      <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-white">
+              <GitCompare className="h-4 w-4 text-emerald-400" />
+              Side-by-Side Stock Comparison ({horizonYears}Y Horizon)
+            </h3>
+            <p className="text-xs text-slate-400">
+              Compare up to 4 stocks or ETFs on Reverse DCF implied growth, valuation, risk, and projected targets.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addCurrentToCompare}
+            disabled={compareTickers.includes(ticker.trim().toUpperCase())}
+            className="no-print inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add {ticker} to Compare
+          </button>
+        </div>
+
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-800 uppercase text-slate-400">
+              <tr>
+                <th className="py-2 pr-3">Ticker</th>
+                <th className="py-2 pr-3">Price</th>
+                <th className="py-2 pr-3">DCF Fair Val</th>
+                <th className="py-2 pr-3">Margin of Safety</th>
+                <th className="py-2 pr-3">Mkt Implied Gr</th>
+                <th className="py-2 pr-3">5Y Base Target</th>
+                <th className="py-2 pr-3">Vol / Beta</th>
+                <th className="py-2 pr-3">Odds 2x</th>
+                <th className="no-print py-2" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 text-slate-200">
+              {compareRows.map(({ res, isLive }) => {
+                const base = res.scenarios[1];
+                return (
+                  <tr key={res.ticker} className="hover:bg-slate-800/30">
+                    <td className="py-2 pr-3">
+                      <button
+                        type="button"
+                        onClick={() => selectTicker(res.ticker)}
+                        className="font-bold text-white hover:text-emerald-300"
+                      >
+                        {res.ticker} {isLive ? "🟢" : ""}
+                      </button>
+                    </td>
+                    <td className="py-2 pr-3 font-mono">${res.currentPrice.toFixed(2)}</td>
+                    <td className="py-2 pr-3 font-mono text-sky-400">
+                      ${res.dcfIntrinsicValue.toFixed(2)}
+                    </td>
+                    <td
+                      className={`py-2 pr-3 font-medium ${
+                        res.marginOfSafetyPct >= 0 ? "text-emerald-400" : "text-amber-400"
+                      }`}
+                    >
+                      {fmtPct(res.marginOfSafetyPct, 1)}
+                    </td>
+                    <td className="py-2 pr-3 font-semibold text-white">
+                      {res.reverseDcfImpliedGrowthPct.toFixed(1)}%/yr
+                    </td>
+                    <td className="py-2 pr-3 font-semibold text-emerald-300">
+                      ${base.projectedPrice.toFixed(2)} ({fmtPct(base.impliedCagrPct, 1)})
+                    </td>
+                    <td className="py-2 pr-3 text-slate-300">
+                      {res.annualizedVolatilityPct.toFixed(0)}% / {res.beta.toFixed(2)}
+                    </td>
+                    <td className="py-2 pr-3">{res.probDoublePct.toFixed(0)}%</td>
+                    <td className="no-print py-2">
+                      {compareTickers.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCompareTickers((prev) => prev.filter((t) => t !== res.ticker))
+                          }
+                          className="rounded p-1 text-slate-500 hover:text-rose-400"
+                          aria-label={`Remove ${res.ticker}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* DCF Sensitivity Matrix */}

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
 import { fetchLiveHistory, fetchLiveQuotesBatch } from "@/lib/market/liveMarket";
 import { optimizePortfolio } from "@/lib/finance/optimizer";
+import { parseBrokerageCsv } from "@/lib/finance/brokerageCsv";
 import {
   Bar,
   BarChart,
@@ -60,7 +61,30 @@ export function PortfolioTab({
 }: PortfolioTabProps) {
   const [refreshingPrices, setRefreshingPrices] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
   const [liveHist, setLiveHist] = useState<Record<string, Record<string, number>> | null>(null);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImportBrokerageCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseBrokerageCsv(text);
+      onChange({
+        ...portfolio,
+        name: `${parsed.brokerage} Portfolio`,
+        holdings: parsed.holdings,
+      });
+      setImportMsg(
+        `Imported ${parsed.holdings.length} holdings from ${parsed.brokerage} ✓`
+      );
+    } catch (err) {
+      setImportMsg(err instanceof Error ? err.message : "Could not parse brokerage CSV");
+    } finally {
+      e.target.value = "";
+    }
+  };
 
   const tickersKey = useMemo(
     () =>
@@ -273,8 +297,11 @@ export function PortfolioTab({
           <div>
             <h3 className="text-sm font-semibold text-slate-200">Portfolio Holdings</h3>
             <p className="text-xs text-slate-400">
-              Edit shares, cost basis, target weights, or Zakat tags. Click any ticker to open its Stock Growth Forecast.
+              Edit shares, cost basis, target weights, or import CSV from Fidelity, Vanguard, Schwab, Robinhood, E*TRADE, or IBKR.
             </p>
+            {importMsg && (
+              <p className="mt-1 text-xs font-medium text-purple-300">{importMsg}</p>
+            )}
           </div>
           <div className="no-print flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-slate-300">
@@ -307,6 +334,22 @@ export function PortfolioTab({
                 className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
               />
             </label>
+            <button
+              type="button"
+              onClick={() => csvInputRef.current?.click()}
+              title="Import CSV from Fidelity, Vanguard, Schwab, Robinhood, E*TRADE, or IBKR"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 px-3 py-1.5 text-xs font-medium text-purple-300 hover:bg-purple-500/20"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import Brokerage CSV
+            </button>
+            <input
+              ref={csvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={handleImportBrokerageCsv}
+              className="hidden"
+            />
             <button
               type="button"
               onClick={handleRefreshLivePrices}

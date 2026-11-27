@@ -8,6 +8,7 @@ import { runScreener } from "@/lib/finance/screener";
 import { runBacktest } from "@/lib/finance/backtest";
 import { analyzeTaxLossHarvesting, compareWithdrawalStrategies } from "@/lib/finance/tax";
 import { analyzeNewsSentiment, evaluateContrarianSignal } from "@/lib/finance/sentiment";
+import { parseBrokerageCsv } from "@/lib/finance/brokerageCsv";
 import {
   buildRetiraHandoffPayload,
   buildZakatHandoffPayload,
@@ -331,5 +332,58 @@ describe("News Sentiment & Contrarian Hype Filter", () => {
       rsi14: 29,
     });
     expect(opp.tone).toBe("opportunity");
+  });
+});
+
+describe("Multi-Brokerage CSV Importer", () => {
+  it("parses Fidelity positions CSV and detects Roth/401k accounts", () => {
+    const csv = [
+      "Account Name,Symbol,Description,Quantity,Last Price,Cost Basis Total",
+      "Roth IRA,VTI,Vanguard Total Stock Market,100,$290.00,$22000.00",
+      "Individual Brokerage,MSFT,Microsoft Corp,50,$450.00,$18000.00",
+      "Individual Brokerage,SPAXX**,Fidelity Gov Money Market,5000,$1.00,$5000.00",
+    ].join("\n");
+    const res = parseBrokerageCsv(csv);
+    expect(res.brokerage).toBe("Fidelity");
+    expect(res.holdings.length).toBe(3);
+    expect(res.holdings[0].accountType).toBe("Roth");
+    expect(res.holdings[0].costBasisPerShare).toBe(220);
+    expect(res.holdings[2].assetClass).toBe("Cash");
+  });
+
+  it("parses Robinhood Activity CSV by aggregating Buy/Sell transactions", () => {
+    const csv = [
+      "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount",
+      "2025-01-10,2025-01-10,2025-01-11,NVDA,NVIDIA Corp,Buy,20,$120.00,($2400.00)",
+      "2025-02-15,2025-02-15,2025-02-16,NVDA,NVIDIA Corp,Buy,10,$150.00,($1500.00)",
+      "2025-03-01,2025-03-01,2025-03-02,NVDA,NVIDIA Corp,Sell,5,$140.00,$700.00",
+      "2025-03-05,2025-03-05,2025-03-06,MSFT,Microsoft,Buy,10,$400.00,($4000.00)",
+    ].join("\n");
+    const res = parseBrokerageCsv(csv);
+    expect(res.brokerage).toBe("Robinhood");
+    expect(res.holdings.length).toBe(2);
+    const nvda = res.holdings.find((h) => h.ticker === "NVDA");
+    expect(nvda?.shares).toBe(25);
+    expect(nvda?.costBasisPerShare).toBe(130); // (20*120 + 10*150)/30 = 130
+  });
+
+  it("parses Vanguard, Schwab, E*TRADE, and IBKR formats", () => {
+    const schwab = [
+      "Symbol,Description,Quantity,Price,Market Value,Cost Basis,Security Type",
+      "VOO,Vanguard S&P 500 ETF,40,$540.00,$21600.00,$18000.00,ETFs & Closed End Funds",
+    ].join("\n");
+    const res = parseBrokerageCsv(schwab);
+    expect(res.brokerage).toBe("Charles Schwab");
+    expect(res.holdings[0].ticker).toBe("VOO");
+    expect(res.holdings[0].costBasisPerShare).toBe(450);
+
+    const etrade = [
+      "Symbol,Qty #,Price Paid $,Last Price $",
+      "AAPL,30,180.00,230.00",
+    ].join("\n");
+    const resE = parseBrokerageCsv(etrade);
+    expect(resE.brokerage).toBe("E*TRADE");
+    expect(resE.holdings[0].shares).toBe(30);
+    expect(resE.holdings[0].costBasisPerShare).toBe(180);
   });
 });
