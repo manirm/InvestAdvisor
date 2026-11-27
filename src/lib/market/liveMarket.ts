@@ -1,0 +1,133 @@
+export interface LiveQuote {
+  ticker: string;
+  name: string;
+  sector: string;
+  assetType: "ETF" | "Equity";
+  price: number;
+  peRatio: number | null;
+  dividendYield: number | null; // annual decimal
+  beta: number | null;
+  expenseRatio: number | null; // annual decimal
+  histCagr: number | null; // annual decimal
+  volatility: number | null; // annual decimal
+  maxDrawdown: number | null; // negative decimal
+  return1y: number | null; // annual decimal
+  dataSource: string;
+  fetchedAt: string;
+}
+
+export interface LiveHistoryResponse {
+  years: number;
+  seriesByTicker: Record<string, Record<string, number>>; // ticker -> { "YYYY-MM": close }
+  dataSource: string;
+  fetchedAt: string;
+}
+
+const QUOTE_CACHE = new Map<string, { ts: number; data: LiveQuote }>();
+const HISTORY_CACHE = new Map<string, { ts: number; data: LiveHistoryResponse }>();
+const TTL_MS = 10 * 60 * 1000; // 10 minutes client cache
+
+export async function fetchLiveQuote(
+  ticker: string,
+  { forceRefresh = false } = {}
+): Promise<LiveQuote | null> {
+  const sym = ticker.trim().toUpperCase();
+  if (!sym) return null;
+
+  if (!forceRefresh) {
+    const cached = QUOTE_CACHE.get(sym);
+    if (cached && Date.now() - cached.ts < TTL_MS) {
+      return cached.data;
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/market/quote?ticker=${encodeURIComponent(sym)}&range=5y`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as LiveQuote;
+    if (data && typeof data.price === "number" && data.price > 0) {
+      QUOTE_CACHE.set(sym, { ts: Date.now(), data });
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLiveQuotesBatch(
+  tickers: string[],
+  { forceRefresh = false } = {}
+): Promise<Record<string, LiveQuote>> {
+  const unique = Array.from(
+    new Set(tickers.map((t) => t.trim().toUpperCase()).filter(Boolean))
+  );
+  if (unique.length === 0) return {};
+
+  const result: Record<string, LiveQuote> = {};
+  const toFetch: string[] = [];
+
+  for (const sym of unique) {
+    const cached = QUOTE_CACHE.get(sym);
+    if (!forceRefresh && cached && Date.now() - cached.ts < TTL_MS) {
+      result[sym] = cached.data;
+    } else {
+      toFetch.push(sym);
+    }
+  }
+
+  if (toFetch.length === 0) return result;
+
+  try {
+    const res = await fetch(
+      `/api/market/quotes?tickers=${encodeURIComponent(toFetch.join(","))}`
+    );
+    if (!res.ok) return result;
+    const json = (await res.json()) as { quotes?: Record<string, LiveQuote> };
+    if (json?.quotes) {
+      for (const [sym, q] of Object.entries(json.quotes)) {
+        if (q && typeof q.price === "number" && q.price > 0) {
+          QUOTE_CACHE.set(sym, { ts: Date.now(), data: q });
+          result[sym] = q;
+        }
+      }
+    }
+  } catch {
+    // Graceful offline fallback
+  }
+  return result;
+}
+
+export async function fetchLiveHistory(
+  tickers: string[],
+  years: number,
+  { forceRefresh = false } = {}
+): Promise<LiveHistoryResponse | null> {
+  const unique = Array.from(
+    new Set(tickers.map((t) => t.trim().toUpperCase()).filter(Boolean))
+  ).sort();
+  if (unique.length === 0) return null;
+
+  const key = `${unique.join(",")}:${years}`;
+  if (!forceRefresh) {
+    const cached = HISTORY_CACHE.get(key);
+    if (cached && Date.now() - cached.ts < TTL_MS) {
+      return cached.data;
+    }
+  }
+
+  try {
+    const res = await fetch(
+      `/api/market/history?tickers=${encodeURIComponent(unique.join(","))}&years=${years}`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as LiveHistoryResponse;
+    if (data?.seriesByTicker && Object.keys(data.seriesByTicker).length > 0) {
+      HISTORY_CACHE.set(key, { ts: Date.now(), data });
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

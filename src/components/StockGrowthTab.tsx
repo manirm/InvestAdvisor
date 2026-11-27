@@ -1,0 +1,507 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { ArrowUpRight, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { analyzeStockGrowth } from "@/lib/finance/stockGrowth";
+import { fetchLiveQuote, type LiveQuote } from "@/lib/market/liveMarket";
+import { buildHalalScreenerHandoffPayload, createHandoffUrl } from "@/lib/hub/hubAdapter";
+import { fmtCurrency, fmtPct } from "@/lib/format";
+import type { StockGrowthResult } from "@/types/finance";
+
+const QUICK_TICKERS = [
+  "NVDA",
+  "MSFT",
+  "AAPL",
+  "AMZN",
+  "GOOGL",
+  "AVGO",
+  "BRK-B",
+  "JPM",
+  "JNJ",
+  "VOO",
+  "SPUS",
+  "HLAL",
+];
+
+interface StockGrowthTabProps {
+  initialTicker: string;
+  onResultChange?: (res: StockGrowthResult) => void;
+}
+
+export function StockGrowthTab({ initialTicker, onResultChange }: StockGrowthTabProps) {
+  const [ticker, setTicker] = useState(initialTicker || "MSFT");
+  const [horizonYears, setHorizonYears] = useState(5);
+  const [initialInvestment, setInitialInvestment] = useState(10000);
+  const [reinvestDividends, setReinvestDividends] = useState(true);
+  const [bearRate, setBearRate] = useState<string>("");
+  const [baseRate, setBaseRate] = useState<string>("");
+  const [bullRate, setBullRate] = useState<string>("");
+  const [discountRate, setDiscountRate] = useState(10.0);
+  const [terminalGrowth, setTerminalGrowth] = useState(3.0);
+  const [liveQuote, setLiveQuote] = useState<LiveQuote | null>(null);
+  const [fetchingLive, setFetchingLive] = useState(false);
+
+  const loadLiveQuote = async (sym: string, forceRefresh = false) => {
+    const clean = sym.trim().toUpperCase();
+    if (!clean) return;
+    setFetchingLive(true);
+    const q = await fetchLiveQuote(clean, { forceRefresh });
+    setLiveQuote(q);
+    setFetchingLive(false);
+  };
+
+  useEffect(() => {
+    if (initialTicker && initialTicker !== ticker) {
+      setTicker(initialTicker);
+      setBearRate("");
+      setBaseRate("");
+      setBullRate("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTicker]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadLiveQuote(ticker);
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticker]);
+
+  const activeLive =
+    liveQuote && liveQuote.ticker === ticker.trim().toUpperCase() ? liveQuote : null;
+
+  const result = useMemo(
+    () =>
+      analyzeStockGrowth({
+        ticker,
+        horizonYears,
+        initialInvestment,
+        bearGrowthRate: bearRate !== "" ? Number(bearRate) / 100 : null,
+        baseGrowthRate: baseRate !== "" ? Number(baseRate) / 100 : null,
+        bullGrowthRate: bullRate !== "" ? Number(bullRate) / 100 : null,
+        discountRate: discountRate / 100,
+        terminalGrowthRate: terminalGrowth / 100,
+        reinvestDividends,
+        numSimulations: 1500,
+        seed: 42,
+        customPrice: activeLive?.price ?? null,
+        customPe: activeLive?.peRatio ?? null,
+        customVolatility: activeLive?.volatility ?? null,
+        customHistCagr: activeLive?.histCagr ?? null,
+        customDividendYield: activeLive?.dividendYield ?? null,
+        customBeta: activeLive?.beta ?? null,
+        customName: activeLive?.name ?? null,
+        customSector: activeLive?.sector ?? null,
+        dataSourceLabel: activeLive?.dataSource ?? null,
+      }),
+    [
+      ticker,
+      horizonYears,
+      initialInvestment,
+      bearRate,
+      baseRate,
+      bullRate,
+      discountRate,
+      terminalGrowth,
+      reinvestDividends,
+      activeLive,
+    ]
+  );
+
+  useEffect(() => {
+    onResultChange?.(result);
+  }, [result, onResultChange]);
+
+  const selectTicker = (t: string) => {
+    setTicker(t);
+    setBearRate("");
+    setBaseRate("");
+    setBullRate("");
+  };
+
+  const halalHref = createHandoffUrl(
+    "halal-screener",
+    buildHalalScreenerHandoffPayload([result.ticker])
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Primary Simple Controls */}
+      <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">
+              Individual Stock Growth &amp; Valuation Forecast
+            </h3>
+            <p className="text-xs text-slate-400">
+              Combines Bear/Base/Bull EPS &amp; P/E multiple projections, 2-stage DCF intrinsic value, DRIP, and Monte Carlo price cones.
+            </p>
+          </div>
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                activeLive
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-slate-800 text-slate-400"
+              }`}
+            >
+              {fetchingLive
+                ? "Fetching Yahoo Finance..."
+                : activeLive
+                ? "🟢 Yahoo Finance Live"
+                : "Offline Baseline"}
+            </span>
+            <button
+              type="button"
+              onClick={() => loadLiveQuote(ticker, true)}
+              disabled={fetchingLive}
+              title="Refresh live Yahoo Finance quote"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 hover:border-emerald-500/40 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${fetchingLive ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+            <a
+              href={halalHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+            >
+              Screen {result.ticker} in HalalScreener
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </div>
+
+        {/* Quick ticker chips */}
+        <div className="no-print mt-3 flex flex-wrap gap-1.5">
+          {QUICK_TICKERS.map((qt) => (
+            <button
+              key={qt}
+              type="button"
+              onClick={() => selectTicker(qt)}
+              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                ticker === qt
+                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                  : "bg-slate-800/80 text-slate-400 hover:bg-slate-700 hover:text-white"
+              }`}
+            >
+              {qt}
+            </button>
+          ))}
+        </div>
+
+        {/* 4 Essential Inputs */}
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label className="text-xs text-slate-300">
+            Ticker Symbol
+            <input
+              value={ticker}
+              onChange={(e) => selectTicker(e.target.value.toUpperCase())}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm font-semibold text-white"
+            />
+          </label>
+          <label className="text-xs text-slate-300">
+            Horizon (1–15 Yrs)
+            <input
+              type="number"
+              min={1}
+              max={15}
+              value={horizonYears}
+              onChange={(e) => setHorizonYears(Math.min(Math.max(Number(e.target.value) || 5, 1), 15))}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white"
+            />
+          </label>
+          <label className="text-xs text-slate-300">
+            Investment ($)
+            <input
+              type="number"
+              min={100}
+              step={500}
+              value={initialInvestment}
+              onChange={(e) => setInitialInvestment(Math.max(Number(e.target.value) || 10000, 100))}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white"
+            />
+          </label>
+          <div className="flex items-end pb-1">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={reinvestDividends}
+                onChange={(e) => setReinvestDividends(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-950 accent-emerald-500"
+              />
+              Reinvest Dividends (DRIP)
+            </label>
+          </div>
+        </div>
+
+        {/* Progressive Disclosure: Advanced Valuation Overrides */}
+        <details className="no-print mt-4 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+          <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-300">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+            Advanced Valuation Assumptions (Bear/Base/Bull EPS Growth &amp; DCF Rates)
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <label className="text-xs text-slate-400">
+              Bear Growth %
+              <input
+                type="number"
+                step="0.5"
+                placeholder={`${result.scenarios[0].annualGrowthRatePct}`}
+                value={bearRate}
+                onChange={(e) => setBearRate(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-rose-300"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Base Growth %
+              <input
+                type="number"
+                step="0.5"
+                placeholder={`${result.scenarios[1].annualGrowthRatePct}`}
+                value={baseRate}
+                onChange={(e) => setBaseRate(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-emerald-300"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Bull Growth %
+              <input
+                type="number"
+                step="0.5"
+                placeholder={`${result.scenarios[2].annualGrowthRatePct}`}
+                value={bullRate}
+                onChange={(e) => setBullRate(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-sky-300"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              DCF Discount %
+              <input
+                type="number"
+                step="0.5"
+                min={4}
+                max={25}
+                value={discountRate}
+                onChange={(e) => setDiscountRate(Number(e.target.value) || 10)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Terminal Growth %
+              <input
+                type="number"
+                step="0.25"
+                min={0}
+                max={6}
+                value={terminalGrowth}
+                onChange={(e) => setTerminalGrowth(Number(e.target.value) || 3)}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-white"
+              />
+            </label>
+          </div>
+        </details>
+      </div>
+
+      {/* KPI Summary Row */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+          <p className="text-xs uppercase text-slate-400">
+            {result.ticker} · {result.sector}
+          </p>
+          <p className="mt-1 text-2xl font-bold text-white">${result.currentPrice.toFixed(2)}</p>
+          <p className="mt-1 truncate text-xs text-slate-400">
+            {result.name} · P/E {result.peRatio ?? "—"} · EPS ${result.estimatedEps.toFixed(2)}
+          </p>
+        </div>
+
+        <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+          <p className="text-xs uppercase text-slate-400" title="2-stage discounted earnings intrinsic estimate">
+            DCF Intrinsic Value (?)
+          </p>
+          <p className="mt-1 text-2xl font-bold text-sky-400">
+            ${result.dcfIntrinsicValue.toFixed(2)}
+          </p>
+          <p
+            className={`mt-1 text-xs font-medium ${
+              result.marginOfSafetyPct >= 0 ? "text-emerald-400" : "text-amber-400"
+            }`}
+          >
+            Margin of Safety: {fmtPct(result.marginOfSafetyPct, 1)}
+          </p>
+        </div>
+
+        <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+          <p className="text-xs uppercase text-slate-400">5Y Hist. CAGR / Volatility</p>
+          <p className="mt-1 text-2xl font-semibold text-white">
+            {fmtPct(result.historicalCagrPct, 1)}{" "}
+            <span className="text-sm font-normal text-slate-400">
+              / {result.annualizedVolatilityPct.toFixed(1)}%
+            </span>
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Beta {result.beta.toFixed(2)} · Div Yield {result.dividendYieldPct.toFixed(2)}%
+          </p>
+        </div>
+
+        <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+          <p className="text-xs uppercase text-slate-400">{horizonYears}Y Monte Carlo Odds</p>
+          <p className="mt-1 text-2xl font-bold text-emerald-400">
+            {result.probPositiveReturnPct.toFixed(0)}%{" "}
+            <span className="text-xs font-normal text-slate-400">positive</span>
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Prob. of 2x ({horizonYears}Y):{" "}
+            <strong className="text-white">{result.probDoublePct.toFixed(0)}%</strong>
+          </p>
+        </div>
+      </div>
+
+      {/* Bear / Base / Bull Scenario Table */}
+      <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+        <h3 className="text-sm font-semibold text-slate-200">
+          {horizonYears}-Year Bear / Base / Bull Scenario Targets
+        </h3>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="py-2 pr-4">Scenario</th>
+                <th className="py-2 pr-4">EPS Growth / yr</th>
+                <th className="py-2 pr-4">Exit P/E</th>
+                <th className="py-2 pr-4">Target Price</th>
+                <th className="py-2 pr-4">Implied CAGR</th>
+                <th className="py-2 pr-4">Total Return</th>
+                <th className="py-2">{fmtCurrency(initialInvestment)} Becomes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 text-slate-200">
+              {result.scenarios.map((s) => (
+                <tr key={s.scenario}>
+                  <td className="py-2.5 pr-4 font-semibold">
+                    <span
+                      className={
+                        s.scenario === "Bull"
+                          ? "text-sky-400"
+                          : s.scenario === "Base"
+                          ? "text-emerald-400"
+                          : "text-rose-400"
+                      }
+                    >
+                      {s.scenario}
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-4">{s.annualGrowthRatePct.toFixed(1)}%</td>
+                  <td className="py-2.5 pr-4">{s.exitPeMultiple.toFixed(1)}x</td>
+                  <td className="py-2.5 pr-4 font-semibold text-white">
+                    ${s.projectedPrice.toFixed(2)}
+                  </td>
+                  <td className="py-2.5 pr-4">{fmtPct(s.impliedCagrPct, 1)}</td>
+                  <td
+                    className={`py-2.5 pr-4 font-medium ${
+                      s.totalReturnPct >= 0 ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    {fmtPct(s.totalReturnPct, 1)}
+                  </td>
+                  <td className="py-2.5 font-semibold text-white">
+                    {fmtCurrency(s.projectedInvestmentValue)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Fundamental Price Trajectory (Bear / Base / Bull)
+          </h3>
+          <div className="mt-4 h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={result.trajectory}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `Yr ${v}`} />
+                <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `$${v}`} />
+                <Tooltip
+                  formatter={(val: number) => `$${val.toFixed(2)}`}
+                  labelFormatter={(l) => `Year ${l}`}
+                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px" }}
+                />
+                <Line type="monotone" dataKey="bullPrice" stroke="#38bdf8" strokeWidth={2} name="Bull" />
+                <Line type="monotone" dataKey="basePrice" stroke="#10b981" strokeWidth={2.5} name="Base" />
+                <Line type="monotone" dataKey="bearPrice" stroke="#f43f5e" strokeWidth={2} name="Bear" />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Monte Carlo Price Cone (P10 / P50 / P90)
+          </h3>
+          <div className="mt-4 h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={result.trajectory}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `Yr ${v}`} />
+                <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `$${v}`} />
+                <Tooltip
+                  formatter={(val: number) => `$${val.toFixed(2)}`}
+                  labelFormatter={(l) => `Year ${l}`}
+                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px" }}
+                />
+                <Area type="monotone" dataKey="mcP90" stroke="#38bdf8" fill="#38bdf8" fillOpacity={0.12} name="90th Pct" />
+                <Area type="monotone" dataKey="mcP50" stroke="#10b981" strokeWidth={2.5} fill="#10b981" fillOpacity={0.18} name="Median (P50)" />
+                <Area type="monotone" dataKey="mcP10" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.1} name="10th Pct" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* DCF Sensitivity Matrix */}
+      <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+        <h3 className="text-sm font-semibold text-slate-200">
+          DCF Intrinsic Value Sensitivity (Growth Rate vs. Discount Rate)
+        </h3>
+        <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+          {result.sensitivityMatrix.map((cell) => {
+            const undervalued = cell.intrinsicValue >= result.currentPrice;
+            return (
+              <div
+                key={`${cell.growthRatePct}-${cell.discountRatePct}`}
+                className={`rounded-lg border p-3 ${
+                  undervalued
+                    ? "border-emerald-500/30 bg-emerald-500/10"
+                    : "border-slate-800 bg-slate-950/70"
+                }`}
+              >
+                <p className="text-[11px] text-slate-400">
+                  Gr {cell.growthRatePct.toFixed(1)}% · Disc {cell.discountRatePct.toFixed(1)}%
+                </p>
+                <p className={`mt-1 text-base font-bold ${undervalued ? "text-emerald-300" : "text-slate-200"}`}>
+                  ${cell.intrinsicValue.toFixed(2)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
