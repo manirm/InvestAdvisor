@@ -175,9 +175,16 @@ export default function App() {
     showToast("Redacted diagnostic report copied ✓");
   };
 
+  const switchTab = (nextTab: TabId) => {
+    setActiveTab(nextTab);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
   const handleJumpToStock = (ticker: string) => {
     setState((prev) => ({ ...prev, lastStockTicker: ticker.toUpperCase() }));
-    setActiveTab("stockgrowth");
+    switchTab("stockgrowth");
   };
 
   const activeRebalanceCount = analysis.rebalanceTrades.filter((t) => t.action !== "HOLD").length;
@@ -283,11 +290,11 @@ export default function App() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  onClick={() => switchTab(tab.id)}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs transition ${
                     isActive
-                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                      : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                      ? "bg-emerald-500 font-semibold text-slate-950 shadow-md shadow-emerald-950/50"
+                      : "font-medium text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -313,70 +320,85 @@ export default function App() {
       />
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        {/* 3-Second Primary Headline Card */}
-        <section className="print-card grid grid-cols-1 gap-4 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900/95 to-slate-950 p-5 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-400">Total Portfolio Value</p>
-            <p className="mt-1 text-2xl font-bold text-white">
-              {fmtCurrency(analysis.metrics.totalValue)}
-            </p>
-            <p
-              className={`mt-0.5 text-xs font-medium ${
-                analysis.metrics.totalUnrealizedGain >= 0 ? "text-emerald-400" : "text-rose-400"
-              }`}
-            >
-              {fmtCurrency(analysis.metrics.totalUnrealizedGain)} (
-              {fmtPct(analysis.metrics.totalUnrealizedGainPct, 1)}) unrealized
-            </p>
-          </div>
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-400">Risk-Adjusted Profile</p>
-            <p className="mt-1 text-2xl font-bold text-emerald-400">
-              {analysis.metrics.expectedAnnualReturn}%{" "}
-              <span className="text-sm font-normal text-slate-400">exp/yr</span>
-            </p>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Vol {analysis.metrics.annualizedVolatility}% · Sharpe {analysis.metrics.sharpeRatio}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-400">Actionable Signals</p>
-            <p className="mt-1 text-2xl font-bold text-sky-400">
-              {activeRebalanceCount}{" "}
-              <span className="text-sm font-normal text-slate-400">rebalance trades</span>
-            </p>
-            <p className="mt-0.5 text-xs text-slate-400">
-              TLH Savings: {fmtCurrency(tlh.totalEstimatedTaxSavings)}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-400">Zakat &amp; Tax Buckets</p>
-            <p className="mt-1 text-2xl font-bold text-purple-300">
-              {fmtCurrency(analysis.zakatSummary.estimatedZakatDue)}{" "}
-              <span className="text-sm font-normal text-slate-400">est. Zakat</span>
-            </p>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Taxable {fmtCurrency(analysis.balancesByAccount.Taxable, true)} · Ret{" "}
-              {fmtCurrency(
-                analysis.balancesByAccount["Tax-Deferred"] + analysis.balancesByAccount.Roth,
-                true
-              )}
-            </p>
-          </div>
-        </section>
-
-        {/* Cross-App Family Hub Handoff Strip */}
-        <HubHandoffStrip analysis={analysis} activeStockTicker={state.lastStockTicker} />
-
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
         {/* Active Tab Workspace */}
         {activeTab === "portfolio" && (
-          <PortfolioTab
-            portfolio={state.portfolio}
-            analysis={analysis}
-            onChange={(nextPortfolio) => setState((prev) => ({ ...prev, portfolio: nextPortfolio }))}
-            onSelectTickerForGrowth={handleJumpToStock}
-          />
+          <>
+            {/* 3-Second Primary Headline Card (Portfolio Home Only) */}
+            <section className="print-card grid grid-cols-1 gap-4 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900/95 to-slate-950 p-5 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <p className="text-xs uppercase tracking-wider text-slate-400">
+                  Total Portfolio Value
+                </p>
+                <p className="mt-1 text-2xl font-bold text-white">
+                  {fmtCurrency(analysis.metrics.totalValue)}
+                </p>
+                <p
+                  className={`mt-0.5 text-xs font-medium ${
+                    analysis.metrics.totalUnrealizedGain >= 0
+                      ? "text-emerald-400"
+                      : "text-rose-400"
+                  }`}
+                >
+                  {fmtCurrency(analysis.metrics.totalUnrealizedGain)} (
+                  {fmtPct(analysis.metrics.totalUnrealizedGainPct, 1)}) unrealized
+                </p>
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-wider text-slate-400">
+                  Risk-Adjusted Profile
+                </p>
+                <p className="mt-1 text-2xl font-bold text-emerald-400">
+                  {analysis.metrics.expectedAnnualReturn}%{" "}
+                  <span className="text-sm font-normal text-slate-400">exp/yr</span>
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Vol {analysis.metrics.annualizedVolatility}% · Sharpe{" "}
+                  {analysis.metrics.sharpeRatio}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-wider text-slate-400">
+                  Actionable Signals
+                </p>
+                <p className="mt-1 text-2xl font-bold text-sky-400">
+                  {activeRebalanceCount}{" "}
+                  <span className="text-sm font-normal text-slate-400">rebalance trades</span>
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  TLH Savings: {fmtCurrency(tlh.totalEstimatedTaxSavings)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-wider text-slate-400">
+                  Zakat &amp; Tax Buckets
+                </p>
+                <p className="mt-1 text-2xl font-bold text-purple-300">
+                  {fmtCurrency(analysis.zakatSummary.estimatedZakatDue)}{" "}
+                  <span className="text-sm font-normal text-slate-400">est. Zakat</span>
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Taxable {fmtCurrency(analysis.balancesByAccount.Taxable, true)} · Ret{" "}
+                  {fmtCurrency(
+                    analysis.balancesByAccount["Tax-Deferred"] + analysis.balancesByAccount.Roth,
+                    true
+                  )}
+                </p>
+              </div>
+            </section>
+
+            <PortfolioTab
+              portfolio={state.portfolio}
+              analysis={analysis}
+              onChange={(nextPortfolio) =>
+                setState((prev) => ({ ...prev, portfolio: nextPortfolio }))
+              }
+              onSelectTickerForGrowth={handleJumpToStock}
+            />
+
+            {/* Cross-App Family Hub Handoff Strip (below Portfolio workspace) */}
+            <HubHandoffStrip analysis={analysis} activeStockTicker={state.lastStockTicker} />
+          </>
         )}
         {activeTab === "stockgrowth" && (
           <StockGrowthTab
@@ -386,7 +408,7 @@ export default function App() {
             onResultChange={setActiveStockResult}
             onAskWebLLMRealityCheck={(prompt) => {
               setAdvisorPrompt(prompt);
-              setActiveTab("advisor");
+              switchTab("advisor");
             }}
           />
         )}
