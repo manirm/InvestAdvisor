@@ -1,4 +1,12 @@
 import type { RawNewsItem } from "@/lib/finance/sentiment";
+import { MARKET_CATALOG } from "@/lib/data/marketCatalog";
+
+export interface TickerSearchResult {
+  ticker: string;
+  name: string;
+  exchange: string;
+  type: "EQUITY" | "ETF" | string;
+}
 
 export interface StockTechnicals {
   sma50: number | null;
@@ -93,7 +101,9 @@ export async function fetchMarketSentiment({
   }
 }
 
-export async function fetchMacroSnapshot({ forceRefresh = false } = {}): Promise<MacroSnapshot | null> {
+export async function fetchMacroSnapshot({
+  forceRefresh = false,
+} = {}): Promise<MacroSnapshot | null> {
   if (!forceRefresh && MACRO_CACHE && Date.now() - MACRO_CACHE.ts < 5 * 60 * 1000) {
     return MACRO_CACHE.data;
   }
@@ -214,4 +224,49 @@ export async function fetchLiveHistory(
   } catch {
     return null;
   }
+}
+
+export async function searchTickers(query: string): Promise<TickerSearchResult[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const qLower = q.toLowerCase();
+
+  const results: TickerSearchResult[] = [];
+  const seen = new Set<string>();
+
+  // 1. Instant local catalog matches
+  for (const item of Object.values(MARKET_CATALOG)) {
+    if (
+      item.ticker.toLowerCase().includes(qLower) ||
+      item.name.toLowerCase().includes(qLower) ||
+      item.sector.toLowerCase().includes(qLower)
+    ) {
+      results.push({
+        ticker: item.ticker,
+        name: item.name,
+        exchange: "US",
+        type: item.assetType === "ETF" ? "ETF" : "EQUITY",
+      });
+      seen.add(item.ticker);
+    }
+  }
+
+  // 2. Live Yahoo Finance Edge company/ticker search
+  try {
+    const res = await fetch(`/api/market/search?q=${encodeURIComponent(q)}`);
+    if (res.ok) {
+      const json = (await res.json()) as { results?: TickerSearchResult[] };
+      for (const item of json.results || []) {
+        const sym = item.ticker.toUpperCase();
+        if (sym && !seen.has(sym)) {
+          results.push({ ...item, ticker: sym });
+          seen.add(sym);
+        }
+      }
+    }
+  } catch {
+    // Keep instant local matches offline
+  }
+
+  return results.slice(0, 8);
 }

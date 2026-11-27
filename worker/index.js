@@ -565,6 +565,36 @@ export async function handleMarketApiRequest(request) {
     }
   }
 
+  if (url.pathname === "/api/market/search") {
+    const q = (url.searchParams.get("q") || "").trim();
+    if (!q) return jsonResponse({ query: "", results: [] }, 200, 60);
+    try {
+      const sRes = await fetch(
+        `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=8&newsCount=0`,
+        { headers: YAHOO_HEADERS }
+      );
+      if (!sRes.ok) return jsonResponse({ query: q, results: [] }, 200, 60);
+      const sJson = await sRes.json();
+      const results = [];
+      const seen = new Set();
+      for (const quote of sJson.quotes || []) {
+        const sym = String(quote.symbol || "").toUpperCase();
+        if (sym && !seen.has(sym) && (quote.quoteType === "EQUITY" || quote.quoteType === "ETF")) {
+          results.push({
+            ticker: sym,
+            name: quote.longname || quote.shortname || sym,
+            exchange: quote.exchDisp || "US",
+            type: quote.quoteType,
+          });
+          seen.add(sym);
+        }
+      }
+      return jsonResponse({ query: q, results: results.slice(0, 8) }, 200, 600);
+    } catch {
+      return jsonResponse({ query: q, results: [] }, 200, 60);
+    }
+  }
+
   if (url.pathname === "/api/market/quote") {
     const ticker = url.searchParams.get("ticker") || "";
     const range = url.searchParams.get("range") || "5y";

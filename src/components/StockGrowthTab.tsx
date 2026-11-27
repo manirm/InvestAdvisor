@@ -15,6 +15,7 @@ import { analyzeStockGrowth } from "@/lib/finance/stockGrowth";
 import { analyzeNewsSentiment, evaluateContrarianSignal } from "@/lib/finance/sentiment";
 import { fetchLiveQuote, fetchLiveQuotesBatch, type LiveQuote } from "@/lib/market/liveMarket";
 import { buildHalalScreenerHandoffPayload, createHandoffUrl } from "@/lib/hub/hubAdapter";
+import { TickerSearchInput } from "@/components/TickerSearchInput";
 import { fmtCurrency, fmtPct } from "@/lib/format";
 import type { StockGrowthResult } from "@/types/finance";
 
@@ -290,15 +291,11 @@ export function StockGrowthTab({
         </div>
 
         {/* 4 Essential Inputs */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <label className="text-xs text-slate-300">
-            Ticker Symbol
-            <input
-              value={ticker}
-              onChange={(e) => selectTicker(e.target.value.toUpperCase())}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm font-semibold text-white"
-            />
-          </label>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="text-xs text-slate-300 lg:col-span-2">
+            <span>Company Name or Ticker</span>
+            <TickerSearchInput value={ticker} onSelect={selectTicker} />
+          </div>
           <label className="text-xs text-slate-300">
             Horizon (1–15 Yrs)
             <input
