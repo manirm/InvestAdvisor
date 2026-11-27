@@ -14,6 +14,7 @@ import type {
   StockGrowthResult,
   TaxHarvestResult,
 } from "@/types/finance";
+import type { MacroSnapshot, MarketSentimentSnapshot } from "@/lib/market/liveMarket";
 
 const QUICK_PROMPTS = [
   "Audit my portfolio risk, diversification, and top rebalancing actions.",
@@ -26,6 +27,8 @@ interface AdvisorTabProps {
   analysis: PortfolioAnalysis;
   tlh: TaxHarvestResult;
   activeStock: StockGrowthResult | null;
+  macro?: MacroSnapshot | null;
+  sentiment?: MarketSentimentSnapshot | null;
   localPower: LocalPowerSettings;
   prefilledQuestion?: string;
   onChangeLocalPower: (next: LocalPowerSettings) => void;
@@ -35,6 +38,8 @@ export function AdvisorTab({
   analysis,
   tlh,
   activeStock,
+  macro,
+  sentiment,
   localPower,
   prefilledQuestion,
   onChangeLocalPower,
@@ -118,6 +123,8 @@ export function AdvisorTab({
         analysis,
         tlh,
         activeStock,
+        macro,
+        sentiment,
         localPower,
         onToken: (partial) => setAnswer(partial),
       });
@@ -344,7 +351,12 @@ export function AdvisorTab({
           <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-4">
             <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
               <span>Response Engine: <strong className="text-emerald-400">{providerUsed || "Streaming..."}</strong></span>
-              <span>Grounded in live portfolio + {activeStock?.ticker ?? "no"} stock context</span>
+              <span>
+                Grounded in live portfolio
+                {sentiment ? ` + Fear & Greed (${sentiment.score}/100)` : ""}
+                {macro ? ` + 10Y ${macro.riskFreeRatePct}%` : ""}
+                {activeStock ? ` + ${activeStock.ticker}` : ""}
+              </span>
             </div>
             <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-200">
               {answer}

@@ -4,6 +4,7 @@ import type {
   StockGrowthResult,
   TaxHarvestResult,
 } from "@/types/finance";
+import type { MacroSnapshot, MarketSentimentSnapshot } from "@/lib/market/liveMarket";
 import { APP_ID, HUB_HOME_URL } from "@/lib/hub/hubAdapter";
 
 export const WEBLLM_HUB_URL = `${HUB_HOME_URL}/webllm-hub.js`;
@@ -34,7 +35,9 @@ export const DISCLAIMER_TEXT =
 export function buildQuantContextSnapshot(
   analysis: PortfolioAnalysis,
   tlh: TaxHarvestResult,
-  activeStock?: StockGrowthResult | null
+  activeStock?: StockGrowthResult | null,
+  macro?: MacroSnapshot | null,
+  sentiment?: MarketSentimentSnapshot | null
 ): string {
   const m = analysis.metrics;
   const activeTrades = analysis.rebalanceTrades.filter((t) => t.action !== "HOLD");
@@ -58,9 +61,20 @@ export function buildQuantContextSnapshot(
           .join("\n")
       : "  - No taxable positions exceed the loss-harvesting threshold.";
 
+  const macroBlock = macro
+    ? `\nLive Macro Environment (VIX Regime: ${macro.vixRegime} | 10Y Treasury Rf: ${macro.riskFreeRatePct}%):\n` +
+      `  ${macro.indices.map((i) => `${i.label}: ${i.price}${i.unit === "%" ? "%" : ""} (${i.changePct >= 0 ? "+" : ""}${i.changePct}%)`).join(" | ")}`
+    : "";
+
+  const sentimentBlock = sentiment
+    ? `\nLive Market Fear & Greed Gauge: ${sentiment.score}/100 (${sentiment.label})\n` +
+      sentiment.factors.map((f) => `  - ${f.name}: ${f.score}/100 (${f.detail})`).join("\n")
+    : "";
+
   const stockBlock = activeStock
     ? `\nActive Stock Forecast (${activeStock.ticker} - ${activeStock.name}):\n` +
-      `  Current Price: $${activeStock.currentPrice} | P/E: ${activeStock.peRatio ?? "N/A"} | DCF Intrinsic Value: $${activeStock.dcfIntrinsicValue} (Margin of Safety ${activeStock.marginOfSafetyPct}%)\n` +
+      `  Current Price: $${activeStock.currentPrice} | P/E: ${activeStock.peRatio ?? "N/A"} | Beta: ${activeStock.beta} | Div Yield: ${activeStock.dividendYieldPct}%\n` +
+      `  DCF Intrinsic Value: $${activeStock.dcfIntrinsicValue} (Margin of Safety ${activeStock.marginOfSafetyPct}%) | Reverse DCF Market-Implied Growth: ${activeStock.reverseDcfImpliedGrowthPct}%/yr | CAPM Discount Rate: ${activeStock.capmDiscountRatePct}%\n` +
       `  Monte Carlo Odds: ${activeStock.probPositiveReturnPct}% positive, ${activeStock.probDoublePct}% chance of 2x\n` +
       `  Scenarios: ${activeStock.scenarios.map((s) => `${s.scenario} $${s.projectedPrice} (${s.impliedCagrPct}% CAGR)`).join(" | ")}`
     : "";
@@ -75,8 +89,12 @@ export function buildQuantContextSnapshot(
     `Zakatable Value: $${analysis.zakatSummary.totalZakatableValue.toLocaleString()} (Est. 2.5% Zakat: $${analysis.zakatSummary.estimatedZakatDue.toLocaleString()})`,
     `Rebalance Actions:\n${tradeLines}`,
     `Tax-Loss Harvesting (Est. Savings $${tlh.totalEstimatedTaxSavings.toLocaleString()}):\n${tlhLines}`,
+    macroBlock,
+    sentimentBlock,
     stockBlock,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function generateDeterministicBrief(
@@ -85,7 +103,9 @@ export function generateDeterministicBrief(
   horizonYears: number,
   analysis: PortfolioAnalysis,
   tlh: TaxHarvestResult,
-  activeStock?: StockGrowthResult | null
+  activeStock?: StockGrowthResult | null,
+  macro?: MacroSnapshot | null,
+  sentiment?: MarketSentimentSnapshot | null
 ): string {
   const m = analysis.metrics;
   const activeTrades = analysis.rebalanceTrades.filter((t) => t.action !== "HOLD");
@@ -101,6 +121,20 @@ export function generateDeterministicBrief(
     `### Quantitative Brief (Instant Local Engine)`,
     `**Question:** ${question}`,
     "",
+  ];
+
+  if (sentiment || macro) {
+    lines.push(
+      `**Live Market Regime:** ${
+        sentiment ? `Fear & Greed **${sentiment.score}/100 (${sentiment.label})**` : ""
+      }${sentiment && macro ? " · " : ""}${
+        macro ? `VIX Regime **${macro.vixRegime}** · 10Y Treasury **${macro.riskFreeRatePct}%**` : ""
+      }`,
+      ""
+    );
+  }
+
+  lines.push(
     `**Portfolio Snapshot ($${m.totalValue.toLocaleString()} total):**`,
     `- **Risk-Adjusted Profile:** Expected return **${m.expectedAnnualReturn}%** vs. **${m.annualizedVolatility}%** volatility (Sharpe **${m.sharpeRatio}**, Sortino **${m.sortinoRatio}**, Max Drawdown **${m.maxDrawdown}%**).`,
     `- **Profile Alignment (${riskTolerance}, ${horizonYears}y horizon):** Beta **${m.portfolioBeta}**, HHI concentration **${m.herfindahlIndex}**, weighted expense ratio **${m.weightedExpenseRatio}%**, dividend yield **${m.weightedDividendYield}%**.`,
@@ -110,13 +144,13 @@ export function generateDeterministicBrief(
         ? `${tlh.opportunities.length} taxable lot(s) with ~$${tlh.totalEstimatedTaxSavings.toLocaleString()} estimated tax savings (top: ${tlh.opportunities[0].ticker} → ${tlh.opportunities[0].suggestedReplacement}; observe 30-day wash-sale rule).`
         : "No taxable lots currently exceed your loss-harvesting threshold."
     }`,
-    `- **Zakat Estimate:** Zakatable holdings total ~$${analysis.zakatSummary.totalZakatableValue.toLocaleString()} (2.5% estimate: ~$${analysis.zakatSummary.estimatedZakatDue.toLocaleString()} — verify Nisab & methodology in ZakatCalc).`,
-  ];
+    `- **Zakat Estimate:** Zakatable holdings total ~$${analysis.zakatSummary.totalZakatableValue.toLocaleString()} (2.5% estimate: ~$${analysis.zakatSummary.estimatedZakatDue.toLocaleString()} — verify Nisab & methodology in ZakatCalc).`
+  );
 
   if (activeStock) {
     const base = activeStock.scenarios.find((s) => s.scenario === "Base");
     lines.push(
-      `- **Individual Stock Focus (${activeStock.ticker}):** Current $${activeStock.currentPrice} vs. DCF intrinsic value $${activeStock.dcfIntrinsicValue} (${activeStock.marginOfSafetyPct}% margin of safety). Base target: $${base?.projectedPrice ?? "—"} (${base?.impliedCagrPct ?? "—"}% CAGR), with ${activeStock.probPositiveReturnPct}% Monte Carlo odds of positive return.`
+      `- **Individual Stock Focus (${activeStock.ticker}):** Current $${activeStock.currentPrice} vs. DCF intrinsic value $${activeStock.dcfIntrinsicValue} (${activeStock.marginOfSafetyPct}% margin of safety; Reverse DCF implies **${activeStock.reverseDcfImpliedGrowthPct}%/yr** EPS growth). Base target: $${base?.projectedPrice ?? "—"} (${base?.impliedCagrPct ?? "—"}% CAGR), with ${activeStock.probPositiveReturnPct}% Monte Carlo odds of positive return.`
     );
   }
 
@@ -235,10 +269,18 @@ export async function askAdvisorAI(params: {
   analysis: PortfolioAnalysis;
   tlh: TaxHarvestResult;
   activeStock?: StockGrowthResult | null;
+  macro?: MacroSnapshot | null;
+  sentiment?: MarketSentimentSnapshot | null;
   localPower: LocalPowerSettings;
   onToken?: (partialText: string) => void;
 }): Promise<{ answer: string; provider: string }> {
-  const snapshot = buildQuantContextSnapshot(params.analysis, params.tlh, params.activeStock);
+  const snapshot = buildQuantContextSnapshot(
+    params.analysis,
+    params.tlh,
+    params.activeStock,
+    params.macro,
+    params.sentiment
+  );
   const systemPrompt =
     "You are InvestAdvisor, a private local analytical investment modeling assistant inside the Family App Hub. " +
     "Provide clear, structured, quantitative commentary grounded strictly in the provided portfolio and stock metrics. " +
@@ -310,7 +352,9 @@ export async function askAdvisorAI(params: {
       params.horizonYears,
       params.analysis,
       params.tlh,
-      params.activeStock
+      params.activeStock,
+      params.macro,
+      params.sentiment
     ),
     provider: "Instant Quantitative Fallback",
   };

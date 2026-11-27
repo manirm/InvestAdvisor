@@ -31,6 +31,7 @@ import {
   saveLocalState,
 } from "@/lib/hub/hubAdapter";
 import { DISCLAIMER_TEXT } from "@/lib/ai/advisorEngine";
+import type { MacroSnapshot, MarketSentimentSnapshot } from "@/lib/market/liveMarket";
 import type { AppState, StockGrowthResult } from "@/types/finance";
 import { HubHandoffStrip } from "@/components/HubHandoffStrip";
 import { MacroBar } from "@/components/MacroBar";
@@ -72,7 +73,8 @@ export default function App() {
   const [state, setState] = useState<AppState>(() => loadLocalState(createDefaultState()));
   const [activeTab, setActiveTab] = useState<TabId>("portfolio");
   const [activeStockResult, setActiveStockResult] = useState<StockGrowthResult | null>(null);
-  const [marketFearGreed, setMarketFearGreed] = useState<number | null>(null);
+  const [macroSnapshot, setMacroSnapshot] = useState<MacroSnapshot | null>(null);
+  const [sentimentSnapshot, setSentimentSnapshot] = useState<MarketSentimentSnapshot | null>(null);
   const [advisorPrompt, setAdvisorPrompt] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
   const [transferModalUrl, setTransferModalUrl] = useState<string | null>(null);
@@ -299,7 +301,8 @@ export default function App() {
 
       {/* Live Macro Indices & Market Regime Strip */}
       <MacroBar
-        onSentimentLoaded={(s) => setMarketFearGreed(s.score)}
+        onMacroLoaded={setMacroSnapshot}
+        onSentimentLoaded={setSentimentSnapshot}
         onApplyRiskFreeRate={(rf) => {
           setState((prev) => ({
             ...prev,
@@ -379,7 +382,7 @@ export default function App() {
           <StockGrowthTab
             initialTicker={state.lastStockTicker}
             riskFreeRate={state.portfolio.riskFreeRate}
-            marketFearGreed={marketFearGreed}
+            marketFearGreed={sentimentSnapshot?.score ?? null}
             onResultChange={setActiveStockResult}
             onAskWebLLMRealityCheck={(prompt) => {
               setAdvisorPrompt(prompt);
@@ -398,6 +401,8 @@ export default function App() {
             analysis={analysis}
             tlh={tlh}
             activeStock={activeStockResult}
+            macro={macroSnapshot}
+            sentiment={sentimentSnapshot}
             localPower={state.localPower}
             prefilledQuestion={advisorPrompt}
             onChangeLocalPower={(next) => setState((prev) => ({ ...prev, localPower: next }))}

@@ -10,10 +10,15 @@ import { fmtPct } from "@/lib/format";
 
 interface MacroBarProps {
   onApplyRiskFreeRate?: (rateDecimal: number) => void;
+  onMacroLoaded?: (macro: MacroSnapshot) => void;
   onSentimentLoaded?: (sentiment: MarketSentimentSnapshot) => void;
 }
 
-export function MacroBar({ onApplyRiskFreeRate, onSentimentLoaded }: MacroBarProps) {
+export function MacroBar({
+  onApplyRiskFreeRate,
+  onMacroLoaded,
+  onSentimentLoaded,
+}: MacroBarProps) {
   const [macro, setMacro] = useState<MacroSnapshot | null>(null);
   const [sentiment, setSentiment] = useState<MarketSentimentSnapshot | null>(null);
   const [showFactors, setShowFactors] = useState(false);
@@ -25,7 +30,10 @@ export function MacroBar({ onApplyRiskFreeRate, onSentimentLoaded }: MacroBarPro
       fetchMacroSnapshot({ forceRefresh }),
       fetchMarketSentiment({ forceRefresh }),
     ]);
-    if (m) setMacro(m);
+    if (m) {
+      setMacro(m);
+      onMacroLoaded?.(m);
+    }
     if (s) {
       setSentiment(s);
       onSentimentLoaded?.(s);
