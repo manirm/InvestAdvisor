@@ -1,16 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  BookOpen,
   Bot,
   Bug,
+  CandlestickChart,
+  Database,
   Download,
   Filter,
   LineChart,
+  MessageSquarePlus,
   PieChart,
   Printer,
   QrCode,
   Receipt,
   Share2,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Upload,
@@ -42,17 +47,41 @@ import { ScreenerTab } from "@/components/ScreenerTab";
 import { BacktestTab } from "@/components/BacktestTab";
 import { TaxTab } from "@/components/TaxTab";
 import { AdvisorTab } from "@/components/AdvisorTab";
+import { ShariahTab } from "@/components/ShariahTab";
+import { TradingTab, type StagedTradeDraft } from "@/components/TradingTab";
+import { GuideTab } from "@/components/GuideTab";
+import { StarterWizardModal } from "@/components/StarterWizardModal";
+import { FeedbackModal } from "@/components/FeedbackModal";
+import { TabNavBar, type NavTabItem } from "@/components/TabNavBar";
+import {
+  auditPortfolioShariah,
+  type ShariahFundamentals,
+  type ShariahStandard,
+} from "@/lib/finance/shariah";
 
-type TabId = "portfolio" | "stockgrowth" | "montecarlo" | "screener" | "backtest" | "tax" | "advisor";
+type TabId =
+  | "portfolio"
+  | "stockgrowth"
+  | "montecarlo"
+  | "screener"
+  | "backtest"
+  | "tax"
+  | "shariah"
+  | "trading"
+  | "advisor"
+  | "guide";
 
-const TABS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "portfolio", label: "Portfolio & Rebalance", icon: PieChart },
-  { id: "stockgrowth", label: "Stock Growth", icon: TrendingUp },
-  { id: "montecarlo", label: "Monte Carlo", icon: Activity },
-  { id: "screener", label: "ETF / Stock Screener", icon: Filter },
-  { id: "backtest", label: "Backtester", icon: LineChart },
-  { id: "tax", label: "Tax & Zakat", icon: Receipt },
-  { id: "advisor", label: "Local AI (WebLLM)", icon: Bot },
+const TABS: Array<NavTabItem<TabId>> = [
+  { id: "portfolio", label: "Portfolio & Rebalance", hint: "Holdings, CSV import, MPT optimizer & drift", icon: PieChart },
+  { id: "shariah", label: "Shariah & Halal", hint: "5-standard audit, Wahed/SPUS picks, calendar & Zakat", icon: ShieldCheck },
+  { id: "stockgrowth", label: "Stock Growth", hint: "2-stage DCF, Reverse DCF, CAPM & technicals", icon: TrendingUp },
+  { id: "montecarlo", label: "Monte Carlo", hint: "Fat-tail retirement simulation & crash stress tests", icon: Activity },
+  { id: "screener", label: "ETF / Stock Screener", hint: "Filter quality, yield, beta & P/E", icon: Filter },
+  { id: "backtest", label: "Backtester", hint: "Historical allocation replay vs benchmarks", icon: LineChart },
+  { id: "tax", label: "Tax & Zakat", hint: "Halal TLH scanner & withdrawal sequencing", icon: Receipt },
+  { id: "trading", label: "Robinhood Trading", hint: "Encrypted vault, sync, Paper Dry-Run & HITL", icon: CandlestickChart },
+  { id: "advisor", label: "Local AI (WebLLM)", hint: "On-device WebGPU advisor & trade proposals", icon: Bot },
+  { id: "guide", label: "Beginner's Guide", hint: "7-chapter Halal & quant handbook + 40-term glossary", icon: BookOpen },
 ];
 
 function createDefaultState(): AppState {
@@ -76,6 +105,14 @@ export default function App() {
   const [macroSnapshot, setMacroSnapshot] = useState<MacroSnapshot | null>(null);
   const [sentimentSnapshot, setSentimentSnapshot] = useState<MarketSentimentSnapshot | null>(null);
   const [advisorPrompt, setAdvisorPrompt] = useState<string>("");
+  const [shariahStandard, setShariahStandard] = useState<ShariahStandard>("AAOIFI");
+  const [shariahFundamentals, setShariahFundamentals] = useState<
+    Record<string, ShariahFundamentals>
+  >({});
+  const [stagedTradeDraft, setStagedTradeDraft] = useState<StagedTradeDraft | null>(null);
+  const [showStarterWizard, setShowStarterWizard] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [transferModalUrl, setTransferModalUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -89,6 +126,16 @@ export default function App() {
   useEffect(() => {
     saveLocalState(state);
   }, [state]);
+
+  // Detect PWA Service Worker updates and offer 1-tap refresh
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    const onControllerChange = () => setUpdateAvailable(true);
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+    return () => {
+      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+    };
+  }, []);
 
   // Handle incoming #state= or #handoff= payloads from Family App Hub siblings
   useEffect(() => {
@@ -118,8 +165,14 @@ export default function App() {
         marginalTaxRate: 0.32,
         longTermCapGainsRate: 0.15,
         minLossThreshold: 500,
+        halalOnly: true,
       }),
     [state.portfolio.holdings]
+  );
+
+  const shariahAudit = useMemo(
+    () => auditPortfolioShariah(state.portfolio.holdings, shariahStandard, shariahFundamentals),
+    [state.portfolio.holdings, shariahStandard, shariahFundamentals]
   );
 
   const handleLoadSample = () => {
@@ -221,10 +274,19 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <button
               type="button"
+              onClick={() => setShowStarterWizard(true)}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/25"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+              <span>Halal Wizard</span>
+            </button>
+            <button
+              type="button"
               onClick={handleLoadSample}
+              title="Load Sample Multi-Account Portfolio"
               className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-slate-200 hover:border-emerald-500/40"
             >
-              <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+              <Database className="h-3.5 w-3.5 text-slate-400" />
               <span className="hidden sm:inline">Sample Data</span>
             </button>
             <button
@@ -263,6 +325,15 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setShowFeedback(true)}
+              title="Send Feedback or Report Confusing Metric"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-slate-200 hover:border-sky-500/40"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 text-sky-400" />
+              <span className="hidden sm:inline">Feedback</span>
+            </button>
+            <button
+              type="button"
               onClick={handleShareSummary}
               title="Share / Copy WhatsApp Summary"
               className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-slate-200 hover:border-slate-700"
@@ -280,30 +351,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="mx-auto max-w-7xl overflow-x-auto px-4 sm:px-6 no-scrollbar">
-          <nav className="flex gap-1 pb-2">
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => switchTab(tab.id)}
-                  className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs transition ${
-                    isActive
-                      ? "bg-emerald-500 font-semibold text-slate-950 shadow-md shadow-emerald-950/50"
-                      : "font-medium text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+        {/* Navigation Tabs with Edge-Fade, Scroll Chevrons & All-Tools Grid */}
+        <TabNavBar tabs={TABS} activeTab={activeTab} onSelectTab={switchTab} />
       </header>
 
       {/* Live Macro Indices & Market Regime Strip */}
@@ -325,7 +374,7 @@ export default function App() {
         {activeTab === "portfolio" && (
           <>
             {/* 3-Second Primary Headline Card (Portfolio Home Only) */}
-            <section className="print-card grid grid-cols-1 gap-4 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900/95 to-slate-950 p-5 sm:grid-cols-2 lg:grid-cols-4">
+            <section className="print-card grid grid-cols-2 gap-4 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900/95 to-slate-950 p-4 sm:p-5 lg:grid-cols-4">
               <div>
                 <p className="text-xs uppercase tracking-wider text-slate-400">
                   Total Portfolio Value
@@ -417,7 +466,59 @@ export default function App() {
           <ScreenerTab onSelectTickerForGrowth={handleJumpToStock} />
         )}
         {activeTab === "backtest" && <BacktestTab portfolio={state.portfolio} />}
-        {activeTab === "tax" && <TaxTab portfolio={state.portfolio} analysis={analysis} />}
+        {activeTab === "tax" && (
+          <TaxTab
+            portfolio={state.portfolio}
+            analysis={analysis}
+            onStageTrade={(trade) => {
+              setStagedTradeDraft({ ...trade, source: "tlh_swap" });
+              switchTab("trading");
+              showToast(`Pre-filled ${trade.side} ${trade.ticker} in Trading Tab ✓`);
+            }}
+          />
+        )}
+        {activeTab === "shariah" && (
+          <ShariahTab
+            portfolio={state.portfolio}
+            analysis={analysis}
+            macro={macroSnapshot}
+            standard={shariahStandard}
+            onChangeStandard={setShariahStandard}
+            fundamentalsByTicker={shariahFundamentals}
+            onUpdateFundamentals={setShariahFundamentals}
+            onStageTrade={(trade) => {
+              setStagedTradeDraft({ ...trade, source: "shariah_swap" });
+              switchTab("trading");
+              showToast(`Pre-filled ${trade.side} ${trade.ticker} in Trading Tab ✓`);
+            }}
+            onAskAdvisor={(prompt) => {
+              setAdvisorPrompt(prompt);
+              switchTab("advisor");
+            }}
+          />
+        )}
+        {activeTab === "trading" && (
+          <TradingTab
+            portfolio={state.portfolio}
+            analysis={analysis}
+            shariahStandard={shariahStandard}
+            fundamentalsByTicker={shariahFundamentals}
+            incomingDraft={stagedTradeDraft}
+            onClearIncomingDraft={() => setStagedTradeDraft(null)}
+            onSyncPortfolioHoldings={(holdings, cashUsd) => {
+              setState((prev) => ({
+                ...prev,
+                portfolio: {
+                  ...prev.portfolio,
+                  name: "Robinhood Synced Portfolio",
+                  holdings,
+                  cashContribution: cashUsd,
+                },
+              }));
+              showToast(`Imported ${holdings.length} Robinhood positions into portfolio ✓`);
+            }}
+          />
+        )}
         {activeTab === "advisor" && (
           <AdvisorTab
             analysis={analysis}
@@ -425,23 +526,68 @@ export default function App() {
             activeStock={activeStockResult}
             macro={macroSnapshot}
             sentiment={sentimentSnapshot}
+            shariahAudit={shariahAudit}
             localPower={state.localPower}
             prefilledQuestion={advisorPrompt}
             onChangeLocalPower={(next) => setState((prev) => ({ ...prev, localPower: next }))}
+            onStageTrade={(trade) => {
+              setStagedTradeDraft({ ...trade, source: "webllm_plan" });
+              switchTab("trading");
+              showToast(`Staged AI proposal ${trade.side} ${trade.ticker} in Trading Tab ✓`);
+            }}
           />
         )}
+        {activeTab === "guide" && (
+          <GuideTab onNavigateTab={(nextTab) => switchTab(nextTab as TabId)} />
+        )}
 
-        {/* Footer */}
-        <footer className="mt-10 flex flex-col items-center justify-between gap-2 border-t border-slate-800/80 pt-4 text-center text-[11px] text-slate-500 sm:flex-row sm:text-left">
-          <span>{DISCLAIMER_TEXT}</span>
-          <button
-            type="button"
-            onClick={handleCopyDiagnostics}
-            className="no-print inline-flex shrink-0 items-center gap-1 text-slate-400 hover:text-white"
-          >
-            <Bug className="h-3.5 w-3.5" />
-            Copy Debug Report
-          </button>
+        {/* Footer, License & Legal Disclaimer */}
+        <footer className="mt-10 space-y-4 border-t border-slate-800/80 pt-5 text-xs text-slate-400">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-0.5">
+              <div className="font-semibold text-slate-200">
+                InvestAdvisor <span className="font-normal text-slate-500">&bull; Private &amp; Local-First</span>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Developed by <strong className="text-slate-200">Mohammed Maniruzzaman</strong> &bull;{" "}
+                <a href="mailto:manir@duck.com" className="text-emerald-400 hover:underline">
+                  manir@duck.com
+                </a>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                &copy; {new Date().getFullYear()} InvestAdvisor &bull; Licensed under the{" "}
+                <strong className="text-slate-400">MIT License</strong>.
+              </div>
+            </div>
+            <div className="no-print flex flex-wrap items-center gap-3 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setShowFeedback(true)}
+                className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                Send Feedback
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyDiagnostics}
+                className="inline-flex shrink-0 items-center gap-1 text-slate-400 hover:text-white"
+              >
+                <Bug className="h-3.5 w-3.5" />
+                Copy Debug Report
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 p-3.5 text-[11px] leading-relaxed text-slate-400">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-200">
+              <span aria-hidden="true">⚖️</span>
+              <span>Legal, Financial &amp; Investment Disclaimer</span>
+            </div>
+            <p>
+              {DISCLAIMER_TEXT} All portfolio projections, DCF valuations, Monte Carlo simulations, and Shariah screens are hypothetical educational models based on market data and user assumptions and do not guarantee future performance. All personal portfolio data is stored locally in your browser. Consult a licensed fiduciary financial advisor, CPA, or qualified scholar before making investment decisions.
+            </p>
+          </div>
         </footer>
       </main>
 
@@ -487,6 +633,35 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* 30-Second Starter Halal Portfolio Wizard */}
+      {showStarterWizard && (
+        <StarterWizardModal
+          onApply={(starterPortfolio) => {
+            setState((prev) => ({ ...prev, portfolio: starterPortfolio }));
+            showToast(`Loaded ${starterPortfolio.name} ✓`);
+          }}
+          onClose={() => setShowStarterWizard(false)}
+        />
+      )}
+
+      {showFeedback && (
+        <FeedbackModal activeTab={activeTab} onClose={() => setShowFeedback(false)} />
+      )}
+
+      {/* PWA New Version Banner */}
+      {updateAvailable && (
+        <div className="fixed top-16 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-sky-500/40 bg-slate-900 px-4 py-2 text-xs text-sky-200 shadow-2xl">
+          <span>New version of InvestAdvisor is ready.</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-md bg-sky-600 px-2.5 py-1 font-semibold text-white hover:bg-sky-500"
+          >
+            Tap to Refresh
+          </button>
         </div>
       )}
 

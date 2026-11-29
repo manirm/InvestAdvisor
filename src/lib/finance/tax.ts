@@ -27,6 +27,20 @@ export const TLH_REPLACEMENTS: Record<string, [string, string]> = {
   HLAL: ["SPUS", "Alternative Shariah-compliant US equity ETF tracking S&P 500 Shariah"],
 };
 
+export const HALAL_TLH_REPLACEMENTS: Record<string, [string, string]> = {
+  SPUS: ["HLAL", "Wahed FTSE USA Shariah ETF (distinct index from S&P 500 Shariah)"],
+  HLAL: ["SPUS", "SP Funds S&P 500 Shariah ETF (distinct index from FTSE USA Shariah)"],
+  UMMA: ["HLAL", "Shariah US equity exposure (confirm international allocation rebalance after 30 days)"],
+  SPSK: ["HLAL", "Shariah-compliant equity alternative (or hold cash for 30 days before repurchasing SPSK)"],
+  VTI: ["HLAL", "Shariah-compliant US broad equity replacement (Wahed FTSE USA Shariah)"],
+  VOO: ["SPUS", "Shariah-compliant S&P 500 replacement (SP Funds S&P 500 Shariah)"],
+  SPY: ["HLAL", "Shariah-compliant US large-cap replacement avoiding identical index"],
+  QQQ: ["SPUS", "Shariah-compliant US growth-tilted large-cap replacement"],
+  VXUS: ["UMMA", "Wahed Dow Jones Islamic World ETF for Halal international exposure"],
+  BND: ["SPSK", "SP Funds Global Sukuk ETF replacing conventional bonds"],
+  AGG: ["SPSK", "SP Funds Global Sukuk ETF replacing conventional bonds"],
+};
+
 export function analyzeTaxLossHarvesting(input: TaxHarvestInput): TaxHarvestResult {
   const opportunities: HarvestOpportunity[] = [];
   let totalLoss = 0;
@@ -47,10 +61,21 @@ export function analyzeTaxLossHarvesting(input: TaxHarvestInput): TaxHarvestResu
     const rate = isShort ? input.marginalTaxRate : input.longTermCapGainsRate;
     const savings = loss * rate;
 
-    const [repTicker, repNote] = TLH_REPLACEMENTS[t] ?? [
-      h.assetClass === "US Equity" ? "VTI" : "VXUS",
-      "Broad sector/asset-class ETF proxy to maintain market exposure",
-    ];
+    const [repTicker, repNote] = input.halalOnly
+      ? HALAL_TLH_REPLACEMENTS[t] ?? [
+          h.assetClass === "Fixed Income"
+            ? "SPSK"
+            : h.assetClass === "International Equity"
+            ? "UMMA"
+            : t === "HLAL"
+            ? "SPUS"
+            : "HLAL",
+          "Certified Shariah-compliant replacement ETF to preserve market exposure without Riba",
+        ]
+      : TLH_REPLACEMENTS[t] ?? [
+          h.assetClass === "US Equity" ? "VTI" : "VXUS",
+          "Broad sector/asset-class ETF proxy to maintain market exposure",
+        ];
 
     opportunities.push({
       ticker: t,

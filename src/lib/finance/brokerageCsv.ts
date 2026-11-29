@@ -7,6 +7,8 @@ export type BrokerageFormat =
   | "Charles Schwab"
   | "Robinhood"
   | "E*TRADE"
+  | "M1 Finance"
+  | "Alight 401(k)"
   | "Interactive Brokers"
   | "Generic CSV";
 
@@ -97,6 +99,14 @@ function detectBrokerage(headersLower: string[]): BrokerageFormat {
   if (joined.includes("average cost") && (joined.includes("instrument") || joined.includes("equity")))
     return "Robinhood";
   if (joined.includes("qty #") || joined.includes("price paid $")) return "E*TRADE";
+  if (joined.includes("slice") || joined.includes("pie") || (joined.includes("unrealized gain ($)") && joined.includes("avg. share price")))
+    return "M1 Finance";
+  if (
+    joined.includes("fund name") ||
+    joined.includes("unit price") ||
+    joined.includes("investment option")
+  )
+    return "Alight 401(k)";
   if (joined.includes("cost basis price") || joined.includes("mark price")) return "Interactive Brokers";
   if (joined.includes("security type") || (joined.includes("symbol") && joined.includes("market value")))
     return "Charles Schwab";
@@ -125,7 +135,7 @@ export function parseBrokerageCsv(csvText: string): BrokerageImportResult {
     throw new Error("CSV file appears empty or missing header rows.");
   }
 
-  // Skip leading brokerage metadata banner lines until we find a header row containing Symbol/Ticker/Instrument
+  // Skip leading brokerage metadata banner lines until we find a header row containing Symbol/Ticker/Instrument/Fund Name
   let headerIdx = 0;
   for (let i = 0; i < Math.min(allRows.length, 15); i++) {
     const lower = allRows[i].map((c) => c.toLowerCase());
@@ -135,6 +145,8 @@ export function parseBrokerageCsv(csvText: string): BrokerageImportResult {
           c === "symbol" ||
           c === "ticker" ||
           c === "instrument" ||
+          c === "fund name" ||
+          c === "investment option" ||
           c.includes("symbol") ||
           c.includes("ticker")
       )
@@ -148,9 +160,25 @@ export function parseBrokerageCsv(csvText: string): BrokerageImportResult {
   const brokerage = detectBrokerage(headers);
 
   const symCol = findCol(headers, ["symbol", "ticker", "instrument"]);
-  const nameCol = findCol(headers, ["description", "investment name", "name", "security"]);
-  const qtyCol = findCol(headers, ["quantity", "shares", "qty #", "qty", "position"]);
-  const priceCol = findCol(headers, ["last price", "share price", "mark price", "price", "close price"]);
+  const nameCol = findCol(headers, [
+    "fund name",
+    "investment option",
+    "description",
+    "investment name",
+    "name",
+    "security",
+  ]);
+  const qtyCol = findCol(headers, ["quantity", "shares", "units", "qty #", "qty", "position"]);
+  const priceCol = findCol(headers, [
+    "last price",
+    "share price",
+    "unit price",
+    "nav",
+    "mark price",
+    "price",
+    "close price",
+  ]);
+  const balanceCol = findCol(headers, ["balance", "market value", "current value", "total value"]);
   const avgCostCol = findCol(headers, [
     "average cost basis",
     "average cost",
@@ -161,8 +189,72 @@ export function parseBrokerageCsv(csvText: string): BrokerageImportResult {
     "open price",
   ]);
   const totalCostCol = findCol(headers, ["cost basis total", "cost basis", "total cost"]);
-  const accountCol = findCol(headers, ["account name", "account type", "account"]);
+  const accountCol = findCol(headers, ["account name", "account type", "account", "source", "plan"]);
   const transCodeCol = findCol(headers, ["trans code", "action", "side"]);
+
+  // Handle Alight 401(k) CSV exports (often list Fund Name + Units/Balance without ticker symbols)
+  if (brokerage === "Alight 401(k)" && symCol < 0 && nameCol >= 0) {
+    const mapAlightFund = (fundName: string): { ticker: string; assetClass: AssetClass } => {
+      const f = fundName.toLowerCase();
+      if (/sukuk/.test(f)) return { ticker: "SPSK", assetClass: "Fixed Income" };
+      if (/sharia|islamic|halal|wahed/.test(f)) return { ticker: "SPUS", assetClass: "US Equity" };
+      if (/international|global|ex-us|developed|emerging|world/.test(f))
+        return { ticker: "VXUS", assetClass: "International Equity" };
+      if (/bond|fixed income|stable value|money market|treasury|cash/.test(f))
+        return { ticker: "BND", assetClass: "Fixed Income" };
+      if (/real estate|reit/.test(f)) return { ticker: "VNQ", assetClass: "Real Estate" };
+      if (/small|mid|extended/.test(f)) return { ticker: "IWM", assetClass: "US Equity" };
+      if (/s&p|500|large|us equity|stock/.test(f)) return { ticker: "VOO", assetClass: "US Equity" };
+      return { ticker: "VTI", assetClass: "US Equity" };
+    };
+
+    const holdings: Holding[] = [];
+    let skipped = 0;
+    for (let r = headerIdx + 1; r < allRows.length; r++) {
+      const cols = allRows[r];
+      const fundName = (cols[nameCol] || "").trim();
+      if (!fundName || /^(account\s+|grand\s+)?total(\s+balance|\s+value|\s+account)?$/i.test(fundName)) {
+        skipped++;
+        continue;
+      }
+      const rawUnits = qtyCol >= 0 ? Math.abs(parseMoney(cols[qtyCol])) : 0;
+      const rawPrice = priceCol >= 0 ? Math.abs(parseMoney(cols[priceCol])) : 0;
+      const rawBal = balanceCol >= 0 ? Math.abs(parseMoney(cols[balanceCol])) : 0;
+      const mapped = mapAlightFund(fundName);
+      const meta = getCatalogAsset(mapped.ticker);
+      const price = rawPrice > 0 ? rawPrice : meta.price;
+      const shares = rawUnits > 0 ? rawUnits : rawBal > 0 && price > 0 ? rawBal / price : 0;
+      if (shares <= 0.0001) {
+        skipped++;
+        continue;
+      }
+      const acctRaw = accountCol >= 0 ? cols[accountCol] : fundName;
+      const accountType: AccountType = /roth/i.test(acctRaw || "") ? "Roth" : "Tax-Deferred";
+      holdings.push({
+        id: `alight-${mapped.ticker}-${r}`,
+        ticker: mapped.ticker,
+        name: fundName,
+        assetClass: mapped.assetClass,
+        accountType,
+        shares: Number(shares.toFixed(4)),
+        costBasisPerShare: Number(price.toFixed(2)),
+        currentPrice: Number(price.toFixed(2)),
+        targetWeight: 0,
+        daysHeld: 365,
+        zakatCategory: inferZakatCategory(mapped.assetClass),
+        zakatRatio: mapped.assetClass === "Fixed Income" ? 1.0 : 0.3,
+      });
+    }
+    if (holdings.length === 0) {
+      throw new Error("No valid Alight 401(k) fund balances found in this CSV.");
+    }
+    const totVal = holdings.reduce((s, h) => s + h.shares * (h.currentPrice ?? h.costBasisPerShare), 0);
+    for (const h of holdings) {
+      const mv = h.shares * (h.currentPrice ?? h.costBasisPerShare);
+      h.targetWeight = totVal > 0 ? Number(((mv / totVal) * 100).toFixed(1)) : 0;
+    }
+    return { brokerage: "Alight 401(k)", holdings, skippedRows: skipped };
+  }
 
   if (symCol < 0) {
     throw new Error("Could not find a Symbol, Ticker, or Instrument column in this CSV.");

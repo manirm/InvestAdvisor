@@ -15,6 +15,18 @@ export interface StockTechnicals {
   high52w: number | null;
   low52w: number | null;
   trendSignal: string;
+  macd?: number | null;
+  macdSignal?: number | null;
+  macdHist?: number | null;
+  macdTrend?: string;
+  bbUpper?: number | null;
+  bbMid?: number | null;
+  bbLower?: number | null;
+  bbPercentB?: number | null;
+  bbSignal?: string;
+  volumeToday?: number | null;
+  volume20dAvg?: number | null;
+  volumeSpikeRatio?: number | null;
 }
 
 export interface MarketSentimentFactor {
@@ -269,4 +281,155 @@ export async function searchTickers(query: string): Promise<TickerSearchResult[]
   }
 
   return results.slice(0, 8);
+}
+
+export interface StockIntelResponse {
+  ticker: string;
+  name: string;
+  current_price: number | null;
+  data_source: string;
+  links: {
+    stockanalysis_url: string;
+    sec_8k_url: string;
+    sec_10k_url: string;
+    earnings_call_url: string;
+  };
+  earnings: {
+    next_earnings_date: string | null;
+    next_earnings_timestamp?: string | null;
+    earnings_call_timestamp?: string | null;
+    is_date_estimate?: boolean;
+    days_until_earnings: number | null;
+    next_eps_estimate?: number | null;
+    next_revenue_estimate_b?: number | null;
+    eps_history: Array<{
+      quarter: string;
+      eps_estimate: number | null;
+      eps_actual: number | null;
+      surprise_pct: number | null;
+    }>;
+  };
+  options_sentiment: {
+    available: boolean;
+    expiration: string | null;
+    call_volume: number;
+    put_volume: number;
+    call_open_interest: number;
+    put_open_interest: number;
+    put_call_volume_ratio: number | null;
+    put_call_oi_ratio: number | null;
+    avg_implied_vol_pct: number | null;
+    max_pain_price: number | null;
+    sentiment_label: string;
+    halal_note: string;
+  };
+  analyst: {
+    rating_key: string | null;
+    analyst_count: number | null;
+    target_low: number | null;
+    target_mean: number | null;
+    target_high: number | null;
+    implied_upside_pct: number | null;
+  };
+  fundamentals: {
+    forward_pe: number | null;
+    peg_ratio: number | null;
+    ev_to_ebitda: number | null;
+    roe_pct: number | null;
+    fcf_yield_pct: number | null;
+    payout_ratio_pct: number | null;
+    dividend_safety: string;
+    short_pct_float: number | null;
+    short_ratio_days: number | null;
+  };
+  technicals: {
+    macd: number | null;
+    macd_signal: number | null;
+    macd_hist: number | null;
+    macd_trend: string;
+    bb_upper: number | null;
+    bb_mid: number | null;
+    bb_lower: number | null;
+    bb_percent_b: number | null;
+    bb_signal: string;
+    volume_today: number | null;
+    volume_20d_avg: number | null;
+    volume_spike_ratio: number | null;
+  };
+  snowflake?: {
+    value: number;
+    future: number;
+    past: number;
+    health: number;
+    dividend: number;
+    total_score: number;
+    color: "emerald" | "amber" | "rose";
+    checks: Array<{
+      pillar: "Value" | "Future" | "Past" | "Health" | "Dividend";
+      label: string;
+      passed: boolean;
+      detail: string;
+    }>;
+  };
+  rewards?: string[];
+  risks?: string[];
+  financial_health?: {
+    total_cash_b: number | null;
+    total_debt_b: number | null;
+    net_cash_b: number | null;
+    current_ratio: number | null;
+    debt_to_equity_pct: number | null;
+    profit_margin_pct: number | null;
+    operating_margin_pct: number | null;
+    revenue_growth_pct: number | null;
+    earnings_growth_pct: number | null;
+  };
+  ownership?: {
+    insiders_pct: number | null;
+    institutions_pct: number | null;
+    public_pct: number | null;
+    top_holders: Array<{ name: string; pct_held: number | null }>;
+  };
+  insiders?: {
+    net_sentiment: string;
+    buys_count: number;
+    sells_count: number;
+    recent_transactions: Array<{
+      insider: string;
+      relation: string;
+      action: "Buy" | "Sell" | "Other";
+      shares: number;
+      value_usd: number | null;
+      date: string;
+    }>;
+    sec_form4_url: string;
+  };
+}
+
+const STOCK_INTEL_CACHE = new Map<string, { ts: number; data: StockIntelResponse }>();
+
+export async function fetchStockIntel(
+  ticker: string,
+  refresh = false
+): Promise<StockIntelResponse | null> {
+  const sym = ticker.trim().toUpperCase();
+  if (!sym) return null;
+  const cached = STOCK_INTEL_CACHE.get(sym);
+  if (!refresh && cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+    return cached.data;
+  }
+  try {
+    const res = await fetch(
+      `/api/market/stock-intel?ticker=${encodeURIComponent(sym)}${refresh ? "&refresh=true" : ""}`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as StockIntelResponse;
+    if (data?.ticker) {
+      STOCK_INTEL_CACHE.set(sym, { ts: Date.now(), data });
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

@@ -9,15 +9,49 @@ function localYahooMarketDevPlugin(): Plugin {
     name: "local-yahoo-market-dev",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (!req.url || !req.url.startsWith("/api/market/")) {
+        if (
+          !req.url ||
+          (!req.url.startsWith("/api/market/") &&
+            !req.url.startsWith("/api/shariah/") &&
+            !req.url.startsWith("/api/broker/robinhood/") &&
+            !req.url.startsWith("/api/broker/alpaca/") &&
+            !req.url.startsWith("/api/hf-proxy/"))
+        ) {
           return next();
         }
         try {
           // @ts-expect-error -- JS worker module imported at dev runtime
           const mod = await import("./worker/index.js");
           const fullUrl = `http://localhost:3001${req.url}`;
-          const webReq = new Request(fullUrl, { method: req.method || "GET" });
-          const webRes: Response = await mod.handleMarketApiRequest(webReq);
+          const method = req.method || "GET";
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") headers.set(k, v);
+            else if (Array.isArray(v)) headers.set(k, v.join(", "));
+          }
+          let body: string | undefined;
+          if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+            body = await new Promise<string>((resolve) => {
+              let chunks = "";
+              req.on("data", (c: Buffer) => {
+                chunks += c.toString();
+              });
+              req.on("end", () => resolve(chunks));
+            });
+          }
+          const webReq = new Request(fullUrl, { method, headers, body });
+          let webRes: Response;
+          if (req.url.startsWith("/api/shariah/")) {
+            webRes = await mod.handleShariahApiRequest(webReq);
+          } else if (req.url.startsWith("/api/broker/robinhood/")) {
+            webRes = await mod.handleRobinhoodRelayRequest(webReq);
+          } else if (req.url.startsWith("/api/broker/alpaca/")) {
+            webRes = await mod.handleAlpacaRelayRequest(webReq);
+          } else if (req.url.startsWith("/api/hf-proxy/")) {
+            webRes = await mod.handleHfProxyRequest(webReq);
+          } else {
+            webRes = await mod.handleMarketApiRequest(webReq);
+          }
           res.statusCode = webRes.status;
           webRes.headers.forEach((value, key) => res.setHeader(key, value));
           res.end(await webRes.text());

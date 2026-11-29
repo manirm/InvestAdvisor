@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Bot, Cpu, Send, SlidersHorizontal, Trash2 } from "lucide-react";
 import {
   askAdvisorAI,
+  clearWebLLMCache,
+  extractAdvisorTradeIdeas,
   hasWebGPUSupport,
   loadWebLLMModel,
   syncHubWebLLMRegistry,
@@ -14,11 +16,13 @@ import type {
   StockGrowthResult,
   TaxHarvestResult,
 } from "@/types/finance";
+import type { PortfolioShariahAudit } from "@/lib/finance/shariah";
 import type { MacroSnapshot, MarketSentimentSnapshot } from "@/lib/market/liveMarket";
 
 const QUICK_PROMPTS = [
   "Audit my portfolio risk, diversification, and top rebalancing actions.",
-  "How can I improve tax efficiency and harvest losses without triggering wash sales?",
+  "Create a Halal transition plan: which non-compliant stocks should I sell and how should I redeploy into HLAL, SPUS, UMMA, SPSK, or Halal dividend-growth stocks?",
+  "How can I improve tax efficiency and harvest losses using Halal replacements without triggering wash sales?",
   "Stress-test my current individual stock forecast under higher interest rates.",
   "Summarize my readiness for Retira retirement modeling and annual ZakatCalc reporting.",
 ];
@@ -29,9 +33,16 @@ interface AdvisorTabProps {
   activeStock: StockGrowthResult | null;
   macro?: MacroSnapshot | null;
   sentiment?: MarketSentimentSnapshot | null;
+  shariahAudit?: PortfolioShariahAudit | null;
   localPower: LocalPowerSettings;
   prefilledQuestion?: string;
   onChangeLocalPower: (next: LocalPowerSettings) => void;
+  onStageTrade?: (trade: {
+    ticker: string;
+    side: "BUY" | "SELL";
+    notionalUsd: number;
+    rationale: string;
+  }) => void;
 }
 
 export function AdvisorTab({
@@ -40,9 +51,11 @@ export function AdvisorTab({
   activeStock,
   macro,
   sentiment,
+  shariahAudit,
   localPower,
   prefilledQuestion,
   onChangeLocalPower,
+  onStageTrade,
 }: AdvisorTabProps) {
   const [webgpuSupported] = useState(() => hasWebGPUSupport());
   const [models, setModels] = useState<HubModelInfo[]>([]);
@@ -125,6 +138,7 @@ export function AdvisorTab({
         activeStock,
         macro,
         sentiment,
+        shariahAudit,
         localPower,
         onToken: (partial) => setAnswer(partial),
       });
@@ -227,9 +241,21 @@ export function AdvisorTab({
         )}
 
         {modelError && (
-          <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
-            {modelError}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+            <span className="flex-1">{modelError}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                await clearWebLLMCache();
+                setModelError(null);
+                setProgressText("Cleared WebLLM & app caches — click Load WebLLM Model to retry.");
+                setProgressPct(0);
+              }}
+              className="shrink-0 rounded-md border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30"
+            >
+              Clear WebLLM Cache
+            </button>
+          </div>
         )}
 
         {/* Optional Local Workstation Server (Lemonade / Ollama / llama.cpp) */}
@@ -361,6 +387,45 @@ export function AdvisorTab({
             <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-200">
               {answer}
             </div>
+            {onStageTrade &&
+              !asking &&
+              extractAdvisorTradeIdeas(answer, shariahAudit).length > 0 && (
+                <div className="mt-4 border-t border-slate-800 pt-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                    Actionable HITL Proposal Cards (Validated by Risk Policy &amp; Halal Gate)
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {extractAdvisorTradeIdeas(answer, shariahAudit).map((idea) => (
+                      <div
+                        key={`${idea.side}-${idea.ticker}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/90 p-2.5 text-xs"
+                      >
+                        <div>
+                          <span
+                            className={`mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              idea.side === "BUY"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-rose-500/20 text-rose-300"
+                            }`}
+                          >
+                            {idea.side}
+                          </span>
+                          <strong className="text-white">{idea.ticker}</strong>{" "}
+                          <span className="text-slate-400">~${idea.notionalUsd}</span>
+                          <p className="mt-0.5 text-[11px] text-slate-400">{idea.rationale}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onStageTrade(idea)}
+                          className="shrink-0 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                        >
+                          Stage (Paper)
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
         )}
       </div>

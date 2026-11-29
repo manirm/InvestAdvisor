@@ -8,12 +8,19 @@ import type { PortfolioAnalysis, PortfolioConfig } from "@/types/finance";
 interface TaxTabProps {
   portfolio: PortfolioConfig;
   analysis: PortfolioAnalysis;
+  onStageTrade?: (trade: {
+    ticker: string;
+    side: "BUY" | "SELL";
+    notionalUsd: number;
+    rationale: string;
+  }) => void;
 }
 
-export function TaxTab({ portfolio, analysis }: TaxTabProps) {
+export function TaxTab({ portfolio, analysis, onStageTrade }: TaxTabProps) {
   const [marginalRate, setMarginalRate] = useState(32);
   const [ltcgRate, setLtcgRate] = useState(15);
   const [minLoss, setMinLoss] = useState(500);
+  const [halalOnly, setHalalOnly] = useState(true);
 
   const [annualSpending, setAnnualSpending] = useState(75000);
   const [years, setYears] = useState(25);
@@ -26,8 +33,9 @@ export function TaxTab({ portfolio, analysis }: TaxTabProps) {
         marginalTaxRate: marginalRate / 100,
         longTermCapGainsRate: ltcgRate / 100,
         minLossThreshold: minLoss,
+        halalOnly,
       }),
-    [portfolio.holdings, marginalRate, ltcgRate, minLoss]
+    [portfolio.holdings, marginalRate, ltcgRate, minLoss, halalOnly]
   );
 
   const withdrawal = useMemo(
@@ -68,34 +76,45 @@ export function TaxTab({ portfolio, analysis }: TaxTabProps) {
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-3 gap-3 sm:max-w-lg">
-          <label className="text-xs text-slate-300">
-            Marginal Tax %
+        <div className="mt-4 flex flex-wrap items-end gap-3">
+          <div className="grid grid-cols-3 gap-3 sm:max-w-lg">
+            <label className="text-xs text-slate-300">
+              Marginal Tax %
+              <input
+                type="number"
+                value={marginalRate}
+                onChange={(e) => setMarginalRate(Number(e.target.value) || 32)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="text-xs text-slate-300">
+              Long-Term CG %
+              <input
+                type="number"
+                value={ltcgRate}
+                onChange={(e) => setLtcgRate(Number(e.target.value) || 15)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="text-xs text-slate-300">
+              Min Loss ($)
+              <input
+                type="number"
+                step={100}
+                value={minLoss}
+                onChange={(e) => setMinLoss(Math.max(Number(e.target.value) || 0, 0))}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+          </div>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-200">
             <input
-              type="number"
-              value={marginalRate}
-              onChange={(e) => setMarginalRate(Number(e.target.value) || 32)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white"
+              type="checkbox"
+              checked={halalOnly}
+              onChange={(e) => setHalalOnly(e.target.checked)}
+              className="h-4 w-4 accent-emerald-500"
             />
-          </label>
-          <label className="text-xs text-slate-300">
-            Long-Term CG %
-            <input
-              type="number"
-              value={ltcgRate}
-              onChange={(e) => setLtcgRate(Number(e.target.value) || 15)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white"
-            />
-          </label>
-          <label className="text-xs text-slate-300">
-            Min Loss ($)
-            <input
-              type="number"
-              step={100}
-              value={minLoss}
-              onChange={(e) => setMinLoss(Math.max(Number(e.target.value) || 0, 0))}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white"
-            />
+            Halal Replacements Only (HLAL / SPUS / UMMA / SPSK)
           </label>
         </div>
 
@@ -128,7 +147,27 @@ export function TaxTab({ portfolio, analysis }: TaxTabProps) {
                     <td className="py-2.5 pr-3 font-semibold text-sky-400">
                       {o.suggestedReplacement}
                     </td>
-                    <td className="py-2.5 text-slate-400">{o.replacementNote}</td>
+                    <td className="py-2.5 text-slate-400">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{o.replacementNote}</span>
+                        {onStageTrade && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onStageTrade({
+                                ticker: o.suggestedReplacement,
+                                side: "BUY",
+                                notionalUsd: Math.min(o.marketValue, 500),
+                                rationale: `TLH replacement for ${o.ticker}: ${o.replacementNote}`,
+                              })
+                            }
+                            className="rounded bg-emerald-600/80 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
+                          >
+                            Stage {o.suggestedReplacement}
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

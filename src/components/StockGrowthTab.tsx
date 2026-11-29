@@ -16,6 +16,7 @@ import { analyzeNewsSentiment, evaluateContrarianSignal } from "@/lib/finance/se
 import { fetchLiveQuote, fetchLiveQuotesBatch, type LiveQuote } from "@/lib/market/liveMarket";
 import { buildHalalScreenerHandoffPayload, createHandoffUrl } from "@/lib/hub/hubAdapter";
 import { TickerSearchInput } from "@/components/TickerSearchInput";
+import { StockIntelPanel } from "@/components/StockIntelPanel";
 import { fmtCurrency, fmtPct } from "@/lib/format";
 import type { StockGrowthResult } from "@/types/finance";
 
@@ -467,66 +468,165 @@ export function StockGrowthTab({
         </div>
       </div>
 
-      {/* Live Technical Trend Strip (50D/200D SMA, 14D RSI, 52W Range) */}
+      {/* Live Technical Trend Strip (50D/200D SMA, 14D RSI, MACD, Bollinger, Volume Spike + Earnings/SEC Links) */}
       {activeLive?.technicals && (
-        <div className="print-card grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-xs sm:grid-cols-5">
-          <div>
-            <p className="text-[11px] uppercase text-slate-400">Trend Regime</p>
-            <p
-              className={`mt-0.5 font-semibold ${
-                activeLive.technicals.trendSignal.includes("Bullish")
-                  ? "text-emerald-400"
-                  : activeLive.technicals.trendSignal.includes("Bearish")
-                  ? "text-rose-400"
-                  : "text-slate-200"
-              }`}
+        <div className="print-card space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-xs">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">Trend Regime</p>
+              <p
+                className={`mt-0.5 font-semibold ${
+                  activeLive.technicals.trendSignal.includes("Bullish")
+                    ? "text-emerald-400"
+                    : activeLive.technicals.trendSignal.includes("Bearish")
+                    ? "text-rose-400"
+                    : "text-slate-200"
+                }`}
+              >
+                {activeLive.technicals.trendSignal}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">50-Day SMA</p>
+              <p className="mt-0.5 font-mono font-semibold text-white">
+                {activeLive.technicals.sma50 ? `$${activeLive.technicals.sma50.toFixed(2)}` : "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">200-Day SMA</p>
+              <p className="mt-0.5 font-mono font-semibold text-white">
+                {activeLive.technicals.sma200 ? `$${activeLive.technicals.sma200.toFixed(2)}` : "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">14-Day RSI</p>
+              <p
+                className={`mt-0.5 font-mono font-semibold ${
+                  (activeLive.technicals.rsi14 ?? 50) >= 70
+                    ? "text-rose-400"
+                    : (activeLive.technicals.rsi14 ?? 50) <= 30
+                    ? "text-emerald-400"
+                    : "text-sky-300"
+                }`}
+              >
+                {activeLive.technicals.rsi14 !== null ? activeLive.technicals.rsi14.toFixed(1) : "—"}{" "}
+                <span className="font-sans text-[10px] font-normal text-slate-400">
+                  {(activeLive.technicals.rsi14 ?? 50) >= 70
+                    ? "(Overbought)"
+                    : (activeLive.technicals.rsi14 ?? 50) <= 30
+                    ? "(Oversold)"
+                    : "(Neutral)"}
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">52-Week Range</p>
+              <p className="mt-0.5 font-mono font-semibold text-slate-200">
+                {activeLive.technicals.low52w && activeLive.technicals.high52w
+                  ? `$${activeLive.technicals.low52w.toFixed(0)} – $${activeLive.technicals.high52w.toFixed(0)}`
+                  : "—"}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 border-t border-slate-800/80 pt-3 sm:grid-cols-3">
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">MACD (12, 26, 9)</p>
+              <p
+                className={`mt-0.5 font-mono font-semibold ${
+                  (activeLive.technicals.macdHist ?? 0) > 0
+                    ? "text-emerald-400"
+                    : (activeLive.technicals.macdHist ?? 0) < 0
+                    ? "text-rose-400"
+                    : "text-slate-200"
+                }`}
+              >
+                {activeLive.technicals.macd !== null && activeLive.technicals.macd !== undefined
+                  ? `${activeLive.technicals.macd.toFixed(2)} / ${activeLive.technicals.macdSignal?.toFixed(2) ?? "—"}`
+                  : "—"}{" "}
+                <span className="font-sans text-[10px] font-normal text-slate-400">
+                  {activeLive.technicals.macdTrend ? `(${activeLive.technicals.macdTrend})` : ""}
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">Bollinger Bands (20D ± 2σ)</p>
+              <p className="mt-0.5 font-mono font-semibold text-slate-200">
+                {activeLive.technicals.bbLower != null && activeLive.technicals.bbUpper != null
+                  ? `$${activeLive.technicals.bbLower.toFixed(2)} – $${activeLive.technicals.bbUpper.toFixed(2)}`
+                  : "—"}{" "}
+                <span className="font-sans text-[10px] font-normal text-slate-400">
+                  {activeLive.technicals.bbPercentB != null
+                    ? `(${activeLive.technicals.bbPercentB.toFixed(0)}%B · ${activeLive.technicals.bbSignal ?? ""})`
+                    : ""}
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase text-slate-400">Volume Spike (vs 20D Avg)</p>
+              <p
+                className={`mt-0.5 font-mono font-semibold ${
+                  (activeLive.technicals.volumeSpikeRatio ?? 1) >= 1.5
+                    ? "text-amber-300"
+                    : "text-slate-200"
+                }`}
+              >
+                {activeLive.technicals.volumeSpikeRatio != null
+                  ? `${activeLive.technicals.volumeSpikeRatio.toFixed(2)}x`
+                  : "—"}{" "}
+                <span className="font-sans text-[10px] font-normal text-slate-400">
+                  {(activeLive.technicals.volumeSpikeRatio ?? 1) >= 1.5
+                    ? "(High Activity)"
+                    : (activeLive.technicals.volumeSpikeRatio ?? 1) <= 0.6
+                    ? "(Quiet)"
+                    : "(Normal)"}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
+            <span className="font-semibold uppercase tracking-wide text-slate-400">
+              Filings & Earnings Calls:
+            </span>
+            <a
+              href={`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(result.ticker)}&forms=8-K`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-sky-300 hover:border-sky-500/50 hover:text-sky-200"
             >
-              {activeLive.technicals.trendSignal}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] uppercase text-slate-400">50-Day SMA</p>
-            <p className="mt-0.5 font-mono font-semibold text-white">
-              {activeLive.technicals.sma50 ? `$${activeLive.technicals.sma50.toFixed(2)}` : "—"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] uppercase text-slate-400">200-Day SMA</p>
-            <p className="mt-0.5 font-mono font-semibold text-white">
-              {activeLive.technicals.sma200 ? `$${activeLive.technicals.sma200.toFixed(2)}` : "—"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] uppercase text-slate-400">14-Day RSI</p>
-            <p
-              className={`mt-0.5 font-mono font-semibold ${
-                (activeLive.technicals.rsi14 ?? 50) >= 70
-                  ? "text-rose-400"
-                  : (activeLive.technicals.rsi14 ?? 50) <= 30
-                  ? "text-emerald-400"
-                  : "text-sky-300"
-              }`}
+              SEC 8-K (Earnings)
+            </a>
+            <a
+              href={`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(result.ticker)}&forms=10-K,10-Q`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-sky-300 hover:border-sky-500/50 hover:text-sky-200"
             >
-              {activeLive.technicals.rsi14 !== null ? activeLive.technicals.rsi14.toFixed(1) : "—"}{" "}
-              <span className="font-sans text-[10px] font-normal text-slate-400">
-                {(activeLive.technicals.rsi14 ?? 50) >= 70
-                  ? "(Overbought)"
-                  : (activeLive.technicals.rsi14 ?? 50) <= 30
-                  ? "(Oversold)"
-                  : "(Neutral)"}
-              </span>
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] uppercase text-slate-400">52-Week Range</p>
-            <p className="mt-0.5 font-mono font-semibold text-slate-200">
-              {activeLive.technicals.low52w && activeLive.technicals.high52w
-                ? `$${activeLive.technicals.low52w.toFixed(0)} – $${activeLive.technicals.high52w.toFixed(0)}`
-                : "—"}
-            </p>
+              SEC 10-K / 10-Q
+            </a>
+            <a
+              href={`https://stockanalysis.com/stocks/${encodeURIComponent(result.ticker.toLowerCase())}/`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-emerald-300 hover:border-emerald-500/50 hover:text-emerald-200"
+            >
+              StockAnalysis Overview
+            </a>
+            <a
+              href={`https://www.google.com/search?q=${encodeURIComponent(`${result.ticker} earnings call transcript`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-amber-300 hover:border-amber-500/50 hover:text-amber-200"
+            >
+              Earnings Call Transcripts ↗
+            </a>
           </div>
         </div>
       )}
+
+      {/* Full StockAnalysis-Style Market Intelligence (Earnings, Put/Call Options, Analyst Targets, Fundamentals & Pro Technicals) */}
+      <StockIntelPanel ticker={result.ticker} />
 
       {/* Bear / Base / Bull Scenario Table */}
       <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-5">

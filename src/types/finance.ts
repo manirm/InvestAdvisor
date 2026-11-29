@@ -320,6 +320,7 @@ export interface TaxHarvestInput {
   marginalTaxRate: number; // decimal
   longTermCapGainsRate: number; // decimal
   minLossThreshold: number;
+  halalOnly?: boolean;
 }
 
 export interface HarvestOpportunity {

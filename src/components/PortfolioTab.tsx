@@ -24,6 +24,9 @@ import type {
   ZakatCategory,
 } from "@/types/finance";
 import { fmtCurrency, fmtPct } from "@/lib/format";
+import { PortfolioSnowflakeCard } from "@/components/PortfolioSnowflakeCard";
+import { PortfolioScenariosBar } from "@/components/PortfolioScenariosBar";
+import { InfoTip } from "@/components/InfoTip";
 
 const ASSET_CLASSES: AssetClass[] = [
   "US Equity",
@@ -183,6 +186,12 @@ export function PortfolioTab({
 
   return (
     <div className="space-y-6">
+      {/* Saved Portfolio Scenarios & Educational Presets */}
+      <PortfolioScenariosBar
+        currentPortfolio={portfolio}
+        onLoadScenario={(next) => onChange(next)}
+      />
+
       {/* Risk & Return KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
@@ -191,15 +200,15 @@ export function PortfolioTab({
           <p className="text-[11px] text-slate-500">Annualized forward</p>
         </div>
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <p className="text-[11px] uppercase text-slate-400" title="Standard deviation of annual returns">
-            Volatility (?)
+          <p className="text-[11px] uppercase text-slate-400">
+            Volatility / Beta <InfoTip termKey="beta" />
           </p>
           <p className="mt-1 text-lg font-bold text-white">{m.annualizedVolatility}%</p>
           <p className="text-[11px] text-slate-500">Beta {m.portfolioBeta}</p>
         </div>
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <p className="text-[11px] uppercase text-slate-400" title="Return above risk-free rate per unit of volatility">
-            Sharpe / Sortino (?)
+          <p className="text-[11px] uppercase text-slate-400">
+            Sharpe / Sortino <InfoTip termKey="sharpe" />
           </p>
           <p className="mt-1 text-lg font-bold text-sky-400">
             {m.sharpeRatio} <span className="text-xs text-slate-400">/ {m.sortinoRatio}</span>
@@ -207,7 +216,9 @@ export function PortfolioTab({
           <p className="text-[11px] text-slate-500">Risk-adjusted</p>
         </div>
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <p className="text-[11px] uppercase text-slate-400">Est. Max Drawdown</p>
+          <p className="text-[11px] uppercase text-slate-400">
+            Est. Max Drawdown <InfoTip termKey="max_drawdown" />
+          </p>
           <p className="mt-1 text-lg font-bold text-rose-400">{m.maxDrawdown}%</p>
           <p className="text-[11px] text-slate-500">Weighted historical</p>
         </div>
@@ -220,8 +231,8 @@ export function PortfolioTab({
           <p className="text-[11px] text-slate-500">Income vs. fees</p>
         </div>
         <div className="print-card rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <p className="text-[11px] uppercase text-slate-400" title="Herfindahl-Hirschman concentration index (lower = more diversified)">
-            HHI Concentration (?)
+          <p className="text-[11px] uppercase text-slate-400">
+            HHI Concentration <InfoTip termKey="hhi" />
           </p>
           <p className="mt-1 text-lg font-bold text-amber-300">{m.herfindahlIndex.toFixed(3)}</p>
           <p className="text-[11px] text-slate-500">
@@ -675,6 +686,17 @@ export function PortfolioTab({
             </table>
           </div>
         </div>
+      )}
+
+      {/* Portfolio-Level 5-Pillar Snowflake (Simply Wall St-Style) */}
+      {analysis.holdings.length > 0 && (
+        <PortfolioSnowflakeCard
+          holdings={analysis.holdings.map((h) => ({
+            ticker: h.ticker,
+            marketValue: h.marketValue,
+          }))}
+          onSelectTicker={onSelectTickerForGrowth}
+        />
       )}
     </div>
   );
